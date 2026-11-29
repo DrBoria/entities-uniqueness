@@ -5,6 +5,13 @@ All notable changes to `@md-code/entities-uniqueness` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4] - 2026-11-30
+
+### Fixed
+
+- `exportPath` may name a folder: an existing directory, or a value with a trailing separator, means the catalog file inside it (`entities-catalog.json`) — before, such a value was taken for the file itself and the catalog landed in the repository's root `reports/`.
+- Built against `@md-code/utils` `^0.0.4`: the fingerprint no longer depends on the drive-letter case (`C:` vs `c:`) the tool was started from.
+
 ## [0.3.3] - 2026-11-29
 
 ### Changed

@@ -68,6 +68,26 @@ const assertThresholdKeys = (thresholds) => {
 // config file for the CLI. The canon root is discovered from it, never from
 // process.cwd() — in the editor the cwd is wherever the ESLint server happened to
 // be started, which is not the project the reported file belongs to.
+// Where the catalog file is. `exportPath` names the FILE; a value that names a
+// folder (an existing directory, or one spelled with a trailing separator) means
+// the file inside it — a repository that keeps every tool's output in one
+// `reports/` folder states the folder once, the same way the sibling rules do.
+const CATALOG_FILE = "entities-catalog.json";
+
+const catalogTarget = (root: string, target: string): string => {
+	const raw = String(target);
+	if (raw.endsWith("/") || raw.endsWith(path.sep)) return path.join(raw, CATALOG_FILE);
+
+	try {
+		const abs = path.isAbsolute(raw) ? raw : path.join(root, raw);
+		if (fs.statSync(abs).isDirectory()) return path.join(raw, CATALOG_FILE);
+	} catch {
+		// Not there yet: a file path the rule will create.
+	}
+
+	return raw;
+};
+
 const normalizeOptions = (opts, anchorFile = null) => {
 	const o = opts && typeof opts === "object" ? opts : {};
 	const rootMarkers = o.rootMarkers || DEFAULT_ROOT_MARKERS;
@@ -90,7 +110,7 @@ const normalizeOptions = (opts, anchorFile = null) => {
 		// `exportPath` is THE name for "where this rule writes its catalog",
 		// shared by every rule in the family; `catalogPath` is accepted as the
 		// other spelling of the same option.
-		exportPath: o.exportPath || o.catalogPath || "reports/entities-catalog.json",
+		exportPath: catalogTarget(root, o.exportPath || o.catalogPath || "reports/entities-catalog.json"),
 		// The interactive HTML page, written by the rule only when a run asks for
 		// one (`pnpm lint:overview`). `null` — the plain `pnpm lint` case — means
 		// no page, and the report layer is never even loaded.
