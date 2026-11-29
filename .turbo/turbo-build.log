@@ -1,0 +1,19 @@
+
+> @md-code/entities-uniqueness@0.3.0 build /var/home/legion/Documents/fun/md-starter/packages/entities-uniqueness
+> npm run clean && tsc -p tsconfig.json && npm run prebuild:report
+
+npm warn Unknown env config "verify-deps-before-run". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @md-code/entities-uniqueness@0.3.0 clean
+> node -e "require('fs').rmSync('dist',{recursive:true,force:true})"
+
+npm warn Unknown env config "verify-deps-before-run". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> @md-code/entities-uniqueness@0.3.0 prebuild:report
+> node scripts/build-report-bundle.mjs
+
+
+  dist/report/user-report/build/bundle.prebuilt.js  499.4kb
+
+⚡ Done in 183ms
+report bundle: dist/report/user-report/build/bundle.prebuilt.js (511371 bytes)
