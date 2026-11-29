@@ -1,6 +1,6 @@
 {
 	"name": "@md-code/entities-uniqueness",
-	"version": "0.3.2",
+	"version": "0.3.3",
 	"private": false,
 	"description": "ESLint rule + CLI that finds duplicate entities (classes, interfaces, object shapes, constructor functions) sharing the same members across the codebase — they should be declared once.",
 	"license": "Apache-2.0",
@@ -50,7 +50,7 @@
 		"prepublishOnly": "npm run build && vitest run --no-file-parallelism"
 	},
 	"dependencies": {
-		"@md-code/utils": "^0.0.2",
+		"@md-code/utils": "^0.0.3",
 		"@reduxjs/toolkit": "^2.13.0",
 		"class-validator": "^0.15.1",
 		"minimatch": "^9.0.4",
@@ -62,11 +62,11 @@
 	},
 	"peerDependencies": {
 		"eslint": ">=8.40.0",
-		"@md-code/sections": "^0.3.0"
+		"@md-code/sections": "^0.0.4"
 	},
 	"devDependencies": {
 		"@md-code/components": "^0.0.2",
-		"@md-code/sections": "^0.0.2",
+		"@md-code/sections": "^0.0.4",
 		"@types/node": "^26.6.6",
 		"@types/react": "^19.3.0",
 		"@types/react-dom": "^19.3.0",
