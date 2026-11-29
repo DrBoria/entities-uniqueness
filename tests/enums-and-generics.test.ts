@@ -41,8 +41,12 @@ describe("generic entities — a type parameter is a hole, not a name", () => {
 		expect(box.properties).toEqual([{ name: "value", type: "§", line: 14 }]);
 		// The SHAPE (name + canonical type) is identical; the declaration line is a
 		// per-entity fact, so it is compared separately, not as part of the shape.
-		expect(crate.properties.map(({ name, type }) => ({ name, type }))).toEqual(box.properties.map(({ name, type }) => ({ name, type })));
-		expect(crate.methods.map(({ name, params, returnType }) => ({ name, params, returnType }))).toEqual(box.methods.map(({ name, params, returnType }) => ({ name, params, returnType })));
+		expect(crate.properties.map(({ name, type }) => ({ name, type }))).toEqual(
+			box.properties.map(({ name, type }) => ({ name, type })),
+		);
+		expect(crate.methods.map(({ name, params, returnType }) => ({ name, params, returnType }))).toEqual(
+			box.methods.map(({ name, params, returnType }) => ({ name, params, returnType })),
+		);
 	});
 
 	it("a concrete type argument is NOT a hole", () => {
@@ -66,7 +70,7 @@ describe("cross-entity: an enum and a literal union are one shape", () => {
 		const state = byName("PaymentState");
 		const verdict = decide(payment, state, { signals: matchSignals(payment, state) });
 
-		expect(verdict.isDuplicate).toBe(true);
+		expect(verdict.isError).toBe(true);
 		expect(verdict.reason).toMatch(/same value set/);
 	});
 

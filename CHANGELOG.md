@@ -5,7 +5,32 @@ All notable changes to `@md-code/entities-uniqueness` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.11.0] - 2026-11-24
+## [0.3.2] - 2026-11-29
+
+### Added
+
+- Evidence mass: a finding carries the weight it matched on, and the report's column-merge law
+  groups rows by that evidence instead of by kind name.
+- Report filters and pagination; the summary and the tables stay in sync with the active filter.
+- Index record values are stamped with the stat of the content they were computed from
+  (mtime, size, hash), so a value written by an older run is re-parsed once.
+
+### Changed
+
+- The report UI is now a section from `@md-code/sections` and its atoms are components from
+  `@md-code/components`: this package keeps the data payload, the routes and the vocabulary.
+- Report screens render on the design system's components; one `zIndex` contract, the CSS laws
+  moved into `architecture.yaml`.
+- Import specifiers no longer carry the `.js` extension.
+- The README is written as a standalone npm module (`pnpm add -D`) and is tested against the
+  built package.
+- Performance: the entity comparison is O(n²) instead of O(n³); memoized catalog, per-file caches.
+
+### Fixed
+
+- Per-name hover narrowing; values whose text differs are unique (browser-verified).
+
+## [0.3.0] - 2026-11-24
 
 ### Changed
 

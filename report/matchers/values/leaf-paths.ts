@@ -6,6 +6,9 @@
 
 const walkLeaves = (node, prefix, out) => {
 	if (node == null || typeof node !== "object") return out;
+	// An unresolved reference has no readable value: it is not a drawable leaf
+	// (and never a red value pair).
+	if (node.kind === "unresolved") return out;
 	if (node.kind === "primitive" || node.kind === "opaque") {
 		out.push({ path: prefix, text: node.kind === "primitive" ? String(node.value) : String(node.text) });
 
@@ -22,7 +25,8 @@ const walkLeaves = (node, prefix, out) => {
 		return out;
 	}
 	if (node.kind === "object") {
-		for (const [key, value] of Object.entries(node.entries || {})) walkLeaves(value, prefix ? `${prefix}.${key}` : key, out);
+		for (const [key, value] of Object.entries(node.entries || {}))
+			walkLeaves(value, prefix ? `${prefix}.${key}` : key, out);
 	}
 
 	return out;

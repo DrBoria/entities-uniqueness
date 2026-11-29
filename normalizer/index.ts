@@ -13,10 +13,10 @@
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { Project, SyntaxKind, ts } from "ts-morph";
-import { canonicalType } from "./types.js";
-import { extractEnum } from "./enums.js";
-import { unionValues } from "./values.js";
-import { buildTree } from "./value-tree.js";
+import { canonicalType } from "./types";
+import { extractEnum } from "./enums";
+import { unionValues } from "./values";
+import { buildTree } from "./value-tree";
 
 // ── The program ─────────────────────────────────────────────────────────────
 //
@@ -37,7 +37,10 @@ const fileCache = new Map();
 // `import("/abs/path").Name`. The path is environment-specific, so the same code
 // produced different type strings in different checkouts — and never matched the
 // plain `Name` written in an annotation.
-const sanitizeTypeText = (text) => String(text || "").replace(/import\("[^"]*"\)\./g, "").replace(/import\("[^"]*"\)/g, "import");
+const sanitizeTypeText = (text) =>
+	String(text || "")
+		.replace(/import\("[^"]*"\)\./g, "")
+		.replace(/import\("[^"]*"\)/g, "import");
 
 // The canonical spelling of a RESOLVED object/array type: ts-morph prints
 // `{ a: string; b: number; }` with spaces and a trailing semicolon, while the
@@ -66,13 +69,49 @@ const configFor = (file) => {
 	return ts.findConfigFile(path.dirname(file), ts.sys.fileExists) || explicitConfig;
 };
 
+// The DECLARATION files a tsconfig pulls in, and nothing else: with
+// `skipAddingFilesFromTsConfig` the program has no root files at all, so an ambient
+// `.d.ts` the project relies on (a theme augmentation, a global namespace) would not
+// be there. Only `include`/`files` entries ending in `.d.ts` are taken, so the glob
+// walk of the config never turns into a parse of the tree — 22 ms against 990 ms for
+// letting ts-morph add every file, and the program is built lazily from the files the
+// rule actually asks about.
+const ambientCache = new Map();
+
+const ambientFilesOf = (config) => {
+	const known = ambientCache.get(config);
+	if (known !== undefined) return known;
+	let files = [];
+	try {
+		const parsed = ts.getParsedCommandLineOfConfigFile(config, {}, {
+			...ts.sys,
+			onUnRecoverableConfigFileDiagnostic: () => {},
+		});
+		files = (parsed?.fileNames || []).filter((name) => name.endsWith(".d.ts"));
+	} catch {
+		// A config ts-morph can read but `ts` cannot is not worth a crash: no ambient
+		// files is the same answer as a project without any.
+		files = [];
+	}
+	ambientCache.set(config, files);
+
+	return files;
+};
+
 const projectFor = (file) => {
 	const config = configFor(file);
 	if (project && config === projectConfig) return project;
 	projectConfig = config;
+	// ONE FILE AT A TIME, on purpose: the program this tool needs is the one around
+	// the file being read, and adding every file of the tsconfig spent ~1 s in every
+	// process before the first question was even asked. Types still resolve exactly
+	// as before — module resolution loads the imports on demand from the same config.
 	project = config
-		? new Project({ tsConfigFilePath: config })
+		? new Project({ tsConfigFilePath: config, skipAddingFilesFromTsConfig: true })
 		: new Project({ compilerOptions: { allowJs: true, jsx: 1 /* React */ } });
+	if (config) {
+		for (const ambient of ambientFilesOf(config)) project.addSourceFileAtPathIfExists(ambient);
+	}
 	fileCache.clear();
 
 	return project;
@@ -103,7 +142,6 @@ const lineOf = (node, sourceFile, atEnd = false) => {
 const isClassLikeNode = (node) => {
 	const k = nodeKind(node);
 	if (k === undefined) return false;
-	const { SyntaxKind } = require("ts-morph");
 	return k === SyntaxKind.ClassDeclaration || k === SyntaxKind.ClassExpression;
 };
 
@@ -115,11 +153,53 @@ const resolveType = (node) => {
 	}
 };
 
+// ── Declaration identity ─────────────────────────────────────────────────────
+//
+// Two entities that resolve to the SAME declaration are two references to one
+// type — usage, not duplication. Text never sees this: `type A = Shared`,
+// `type B = Shared as Renamed`, `type C = import("./shared").Shared` all name the
+// same symbol. The symbol walk below follows import aliases and re-exports
+// (getSymbol -> getAliasedSymbol) down to the FIRST declaration, and keeps its
+// file + start offset — stable under any local name.
+const aliasedSymbol = (symbol: any) => {
+	if (!symbol) return null;
+	try {
+		return typeof symbol.isAlias === "function" && symbol.isAlias() ? symbol.getAliasedSymbol() : symbol;
+	} catch {
+		return null;
+	}
+};
+
+const declarationIdentity = (symbol: any) => {
+	const target = aliasedSymbol(symbol);
+	if (!target || typeof target.getDeclarations !== "function") return null;
+	const declarations = target.getDeclarations();
+	const decl = declarations && declarations[0];
+	if (!decl || typeof decl.getStart !== "function" || typeof decl.getSourceFile !== "function") return null;
+	try {
+		return { file: decl.getSourceFile().getFilePath(), pos: decl.getStart() };
+	} catch {
+		return null;
+	}
+};
+
+// The declaration a type node points at (`Shared`, `Shared<T>`, `ns.Shared`).
+const identityOfTypeNode = (typeNode: any) => {
+	if (!typeNode) return null;
+	try {
+		const type = typeof typeNode.getType === "function" ? typeNode.getType() : null;
+		const fromType = type && typeof type.getSymbol === "function" ? type.getSymbol() : null;
+		const direct = fromType || (typeof typeNode.getSymbol === "function" ? typeNode.getSymbol() : null);
+		return declarationIdentity(direct);
+	} catch {
+		return null;
+	}
+};
+
 // Canonical type string for the value a node expression holds.
 const inferType = (node) => {
 	try {
 		const k = nodeKind(node);
-		const { SyntaxKind } = require("ts-morph");
 
 		// `expr as T` — the assertion carries the intended type.
 		if (k === SyntaxKind.AsExpression || k === SyntaxKind.TypeAssertionExpression) {
@@ -212,7 +292,6 @@ const objectLiteralMembers = (objectLiteralNode, sourceFile?) => {
 		}
 
 		const k = nodeKind(initializer);
-		const { SyntaxKind } = require("ts-morph");
 		if (k === SyntaxKind.ArrowFunction || k === SyntaxKind.FunctionExpression) {
 			let body = call(initializer, "getBody");
 			// `() => ({ ... })` — the object literal is wrapped in parens.
@@ -244,7 +323,6 @@ const objectLiteralMembers = (objectLiteralNode, sourceFile?) => {
 const extractClassLike = (node, { name, exported, sourceFile, isInterface }) => {
 	const properties = [];
 	const methods = [];
-	const { SyntaxKind } = require("ts-morph");
 
 	// `interface Box<T> { value: T }` and `interface Box<U> { value: U }` are the
 	// same shape. A declared type parameter is a HOLE, not a name, so every type
@@ -266,11 +344,7 @@ const extractClassLike = (node, { name, exported, sourceFile, isInterface }) => 
 			if (!pName) continue;
 			const typeNode = call(member, "getTypeNode");
 			const initializer = call(member, "getInitializer");
-			let type = typeNode
-				? canon(typeNode, "object")
-				: initializer
-					? inferType(initializer)
-					: "object";
+			let type = typeNode ? canon(typeNode, "object") : initializer ? inferType(initializer) : "object";
 			// `receiptUrl?: string` — the question token is an OPTIONAL member,
 			// the same shape as `string | undefined` / zod's `.optional()`. Fold
 			// it into the canonical type so both spellings compare equal.
@@ -301,7 +375,13 @@ const extractClassLike = (node, { name, exported, sourceFile, isInterface }) => 
 				return tn ? canon(tn, "object") : "object";
 			});
 			const typeNode = call(member, "getReturnType");
-			methods.push({ name: mName, params, paramTypes, returnType: typeNode ? canon(typeNode, "void") : "void", line: lineOf(member, sourceFile) });
+			methods.push({
+				name: mName,
+				params,
+				paramTypes,
+				returnType: typeNode ? canon(typeNode, "void") : "void",
+				line: lineOf(member, sourceFile),
+			});
 			continue;
 		}
 		// A getter (`get darkMode(): boolean`) is a READ-ONLY PROPERTY to a reader of
@@ -342,14 +422,17 @@ const extractClassLike = (node, { name, exported, sourceFile, isInterface }) => 
 	const heritage = call(node, "getHeritageClauses") || [];
 	const extendsList = [];
 	const implementsList = [];
+	let heritageIdentity = null;
 	for (const clause of heritage) {
 		const token = call(clause, "getToken");
 		const isExtends = token === SyntaxKind.ExtendsKeyword;
 		// ts-morph 28 heritage clauses expose getTypeNodes(), not getExpressions().
 		for (const expr of call(clause, "getTypeNodes") || []) {
 			const t = canonicalType(expr) || call(expr, "getText") || "";
-			if (isExtends) extendsList.push(t);
-			else implementsList.push(t);
+			if (isExtends) {
+				extendsList.push(t);
+				if (!heritageIdentity) heritageIdentity = identityOfTypeNode(expr);
+			} else implementsList.push(t);
 		}
 	}
 
@@ -362,7 +445,9 @@ const extractClassLike = (node, { name, exported, sourceFile, isInterface }) => 
 		const expr = call(d, "getExpression") ?? d;
 		const name = call(expr, "getExpression") ?? expr;
 
-		return String(call(name, "getText") ?? call(expr, "getText") ?? "").split(".").pop();
+		return String(call(name, "getText") ?? call(expr, "getText") ?? "")
+			.split(".")
+			.pop();
 	});
 
 	return {
@@ -384,6 +469,11 @@ const extractClassLike = (node, { name, exported, sourceFile, isInterface }) => 
 		imports: [],
 		framework: null,
 		complexity: properties.length + methods.length,
+		// A class/interface with NO members of its own is its single base type: it
+		// adds nothing, so two such declarations of the same base are two usages of
+		// that base. One with own members is a shape of its own and gets no identity.
+		resolvedDeclaration:
+			properties.length === 0 && methods.length === 0 && extendsList.length === 1 ? heritageIdentity : null,
 	};
 };
 
@@ -395,7 +485,6 @@ const extractClassLike = (node, { name, exported, sourceFile, isInterface }) => 
 // instance types (e.g. `Instance<typeof Model>`) — the generated type of a
 // store, not a hand-written shape — so they are not extracted.
 const extractTypeAlias = (node, { name, exported, sourceFile }) => {
-	const { SyntaxKind } = require("ts-morph");
 	const typeNode = call(node, "getTypeNode");
 	if (!typeNode) return null;
 
@@ -438,7 +527,13 @@ const extractTypeAlias = (node, { name, exported, sourceFile }) => {
 					return tn ? canonicalType(tn) || "object" : "object";
 				});
 				const rtNode = call(member, "getReturnType");
-				methods.push({ name: mName, params, paramTypes, returnType: rtNode ? canonicalType(rtNode) || "void" : "void", line: lineOf(member, sourceFile) });
+				methods.push({
+					name: mName,
+					params,
+					paramTypes,
+					returnType: rtNode ? canonicalType(rtNode) || "void" : "void",
+					line: lineOf(member, sourceFile),
+				});
 			}
 		}
 	} else if (k === SyntaxKind.TypeReference && (call(typeNode, "getTypeArguments") || []).length === 0) {
@@ -469,6 +564,12 @@ const extractTypeAlias = (node, { name, exported, sourceFile }) => {
 		complexity: properties.length + methods.length,
 		aliasOf,
 		typeText,
+		// `type X = Y` is Y itself under another name. Its IDENTITY is Y's
+		// declaration, resolved through aliases and re-exports — text equality on
+		// `aliasOf` misses `import { Y as Z }; type X = Z` and
+		// `type X = import("./y").Y`. Only a bare reference is a pure alias: a
+		// generic instantiation (`Y<T>`) is a shape of its own (typeText).
+		resolvedDeclaration: aliasOf ? identityOfTypeNode(typeNode) : null,
 		// `type X = "a" | "b"` is a closed set of values — the same set an enum of
 		// those values stands for.
 		values: unionValues(typeNode),
@@ -516,10 +617,16 @@ const parseAndExtract = (file, options: any = {}) => {
 	if (text !== undefined) {
 		// The editor's live buffer wins over the disk copy, on the SAME program —
 		// so every other file still resolves around it.
-		if (!sourceFile || sourceFile.getFullText() !== text) sourceFile = program.createSourceFile(file, text, { overwrite: true });
+		if (!sourceFile || sourceFile.getFullText() !== text)
+			sourceFile = program.createSourceFile(file, text, { overwrite: true });
 	} else {
-		if (!sourceFile) sourceFile = program.getSourceFile(file) ?? program.addSourceFileAtPath(file);
 		text = readFileSync(file, "utf8");
+		if (!sourceFile) sourceFile = program.getSourceFile(file) ?? program.addSourceFileAtPath(file);
+		// ts-morph hands back the SourceFile it first read. A long-lived process (the
+		// ESLint server) would otherwise keep parsing the file as it was when the rule
+		// first saw it, and a saved edit would never reach the registry. The file being
+		// linted comes through the `text` branch above, not here.
+		else if (sourceFile.getFullText() !== text) sourceFile.refreshFromFileSystemSync();
 	}
 	fileCache.set(file, sourceFile);
 
@@ -547,7 +654,6 @@ const parseAndExtract = (file, options: any = {}) => {
 		return mods.some((m) => String(call(m, "getText")).split(/\s+/).includes("export"));
 	};
 
-	const { SyntaxKind } = require("ts-morph");
 	const seen = new Set();
 	const push = (entity) => {
 		if (seen.has(entity.id)) return;
@@ -578,12 +684,19 @@ const parseAndExtract = (file, options: any = {}) => {
 					// named type — `Record<string, string>` is a generic shape
 					// annotation, and the literal is still its own entity.
 					const typeNode = call(decl, "getTypeNode");
-					const isNamedType = typeNode && nodeKind(typeNode) === SyntaxKind.TypeReference && (call(typeNode, "getTypeArguments") || []).length === 0;
+					const isNamedType =
+						typeNode &&
+						nodeKind(typeNode) === SyntaxKind.TypeReference &&
+						(call(typeNode, "getTypeArguments") || []).length === 0;
 					// `const x: Foo = …` and `const x = … satisfies Foo` are one statement:
 					// the shape is named, and the literal is an instance of it.
 					const namesShape = assertion.form === "satisfies" && assertion.type;
 					if (isNamedType || namesShape) continue;
-					push({ ...extractObject(name, initializer, { exported, sourceFile, imports }), assertion: assertion.form, constValue: assertion.isConst });
+					push({
+						...extractObject(name, initializer, { exported, sourceFile, imports }),
+						assertion: assertion.form,
+						constValue: assertion.isConst,
+					});
 				} else if (isClassLikeNode(initializer)) {
 					const exprName = call(initializer, "getName") || name;
 					push(extractClassLike(initializer, { name: exprName, exported, sourceFile, isInterface: false }));
@@ -636,12 +749,4 @@ const parseAndExtract = (file, options: any = {}) => {
 // Convenience: entities from a file on disk.
 const extractFromFile = (file) => parseAndExtract(file).entities;
 
-export {
-	GENERIC_TYPES,
-	canonicalType,
-	extractFromFile,
-	inferType,
-	objectLiteralMembers,
-	parseAndExtract,
-	setTsConfig,
-};
+export { GENERIC_TYPES, canonicalType, extractFromFile, inferType, objectLiteralMembers, parseAndExtract, setTsConfig };

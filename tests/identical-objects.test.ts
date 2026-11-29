@@ -29,18 +29,8 @@ describe("byte-identical object literals in the same file are duplicates", () =>
 	const b = find(entities, "stylingB");
 
 	it("extracts the object literals with their properties", () => {
-		expect(a.properties.map((p) => p.name).sort()).toEqual([
-			"after",
-			"dark",
-			"light",
-			"rangeBehavior",
-		]);
-		expect(b.properties.map((p) => p.name).sort()).toEqual([
-			"after",
-			"dark",
-			"light",
-			"rangeBehavior",
-		]);
+		expect(a.properties.map((p) => p.name).sort()).toEqual(["after", "dark", "light", "rangeBehavior"]);
+		expect(b.properties.map((p) => p.name).sort()).toEqual(["after", "dark", "light", "rangeBehavior"]);
 	});
 
 	it("scores the properties signal as full agreement (1.0)", () => {
@@ -58,7 +48,7 @@ describe("byte-identical object literals in the same file are duplicates", () =>
 		const signals = matchSignals(a, b, {});
 		const decision = decide(a, b, { signals, weights, thresholds });
 		expect(decision.confidence).toBeGreaterThanOrEqual(0.85);
-		expect(decision.tier).toBe("duplicate");
+		expect(decision.tier).toBe("error");
 	});
 });
 
@@ -84,6 +74,6 @@ describe("byte-identical object literals in DIFFERENT files are duplicates", () 
 		const signals = matchSignals(a, b, {});
 		const decision = decide(a, b, { signals, weights, thresholds });
 		expect(decision.confidence).toBeGreaterThanOrEqual(0.85);
-		expect(decision.tier).toBe("duplicate");
+		expect(decision.tier).toBe("error");
 	});
 });

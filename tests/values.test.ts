@@ -55,17 +55,27 @@ describe("renamed copies with identical values are duplicates", () => {
 	it("decides the pair as a duplicate under different names", () => {
 		const signals = matchSignals(a, b, {});
 		const decision = decide(a, b, { signals });
-		expect(decision.isDuplicate).toBe(true);
-		expect(decision.tier).toBe("duplicate");
+		expect(decision.isError).toBe(true);
+		expect(decision.tier).toBe("error");
 		expect(decision.reason).toMatch(/renamed copy/);
 	});
 
 	it("the full pipeline flags the renamed copy", () => {
-		const config = main.buildConfig(pluginDir, null, { roots: ["tests/duplicates/values"], thresholds: null, weights: null, verbose: false, out: null, requireExported: false, include: null });
+		const config = main.buildConfig(pluginDir, null, {
+			roots: ["tests/duplicates/values"],
+			thresholds: null,
+			weights: null,
+			verbose: false,
+			out: null,
+			requireExported: false,
+			include: null,
+		});
 		const result = main.run(config);
 		const pair = result.matches.find((m) => [m.a.name, m.b.name].sort().join("|") === "DAY_PALETTE|THEME_LIGHT");
 		expect(pair).toBeTruthy();
-		expect(pair.tier).toBe("duplicate");
+		// One pair, one verdict: the identical values make the pair an extraction
+		// fact, and extract outranks duplicate (at the same error tier).
+		expect(pair.tier).toBe("extract");
 	});
 });
 
@@ -84,7 +94,7 @@ describe("same shape but different values are NOT duplicates", () => {
 	it("does not decide the pair as a duplicate", () => {
 		const signals = matchSignals(a, b, {});
 		const decision = decide(a, b, { signals });
-		expect(decision.isDuplicate).toBe(false);
+		expect(decision.isError).toBe(false);
 		expect(decision.reason).not.toMatch(/renamed copy/);
 	});
 });
@@ -98,7 +108,7 @@ describe("functions are not compared by value", () => {
 		const signals = matchSignals(a, b, {});
 		const decision = decide(a, b, { signals });
 		expect(decision.reason).not.toMatch(/renamed copy/);
-		expect(decision.isDuplicate).toBe(false);
+		expect(decision.isError).toBe(false);
 	});
 });
 

@@ -8,21 +8,25 @@
 // not dropped: `fetchTicket` ↔ `fetchTirket` is a shared row at its similarity,
 // so the Methods tab paints the correspondence instead of reading 0%.
 
-import { score, correspondMethods } from "../../../matcher/methods";
+import { score, correspondMethods } from "@md-code/entities-uniqueness/matcher/methods";
+import { ignoredOf } from "@md-code/entities-uniqueness/report/matchers/effective";
 
-const byName = (methods) => {
+const byName = (methods, ignored: Set<string>) => {
 	const map = new Map();
-	for (const m of methods ?? []) if (m && m.name && m.name !== "new" && m.name !== "call") map.set(m.name, m);
+	for (const m of methods ?? [])
+		if (m && m.name && m.name !== "new" && m.name !== "call" && !ignored.has(m.name)) map.set(m.name, m);
 
 	return map;
 };
 
-const sideOf = (m, name) => (m ? { name, params: m.params ?? [], returnType: m.returnType ?? "", ...(m.line ? { line: m.line } : {}) } : null);
+const sideOf = (m, name) =>
+	m ? { name, params: m.params ?? [], returnType: m.returnType ?? "", ...(m.line ? { line: m.line } : {}) } : null;
 
 const build = (left, right, opts = {}) => {
 	if (!left || !right) return null;
-	const A = byName(left.methods);
-	const B = byName(right.methods);
+	const ignored = ignoredOf(opts);
+	const A = byName(left.methods, ignored);
+	const B = byName(right.methods, ignored);
 	// The FULL correspondence the score grades: exact names, then a uniform
 	// ceremony prefix, then near misses — so the rows and the number never
 	// disagree (a prefix rename is a shared row at 85%, not two "unique" stubs).
@@ -44,8 +48,12 @@ const build = (left, right, opts = {}) => {
 		};
 	});
 	// Surplus methods (no counterpart) stand alone, one row per name.
-	for (const [name, m] of A) if (!pairedLeft.has(name)) rows.push({ name, left: sideOf(m, name), right: null, shared: false, same: false, sim: 0 });
-	for (const [name, m] of B) if (!pairedRight.has(name)) rows.push({ name, left: null, right: sideOf(m, name), shared: false, same: false, sim: 0 });
+	for (const [name, m] of A)
+		if (!pairedLeft.has(name))
+			rows.push({ name, left: sideOf(m, name), right: null, shared: false, same: false, sim: 0 });
+	for (const [name, m] of B)
+		if (!pairedRight.has(name))
+			rows.push({ name, left: null, right: sideOf(m, name), shared: false, same: false, sim: 0 });
 	const signal = score(left, right, opts);
 
 	return {
@@ -59,4 +67,4 @@ const build = (left, right, opts = {}) => {
 	};
 };
 
-export {  build  };
+export { build };

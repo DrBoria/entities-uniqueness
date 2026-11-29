@@ -7,8 +7,9 @@
 // shared row (and `same` when the canonical type agrees too), a name on one side
 // only is a surplus row. This is the whole comparison material the board draws.
 
-import { score } from "../../../matcher/properties";
-import { typesAgree } from "../../../matcher/type-key";
+import { score } from "@md-code/entities-uniqueness/matcher/properties";
+import { typesAgree } from "@md-code/entities-uniqueness/matcher/type-key";
+import { ignoredOf } from "@md-code/entities-uniqueness/report/matchers/effective";
 
 const byName = (props) => {
 	const map = new Map();
@@ -20,11 +21,17 @@ const byName = (props) => {
 // One row per property name in the union, in A-then-B order. `same` means the
 // name is shared AND its type agrees; a shared name with a differing type is a
 // `differs` row (the shape matches, the type does not).
+//
+// ONLY the EFFECTIVE members are shown: the config `ignoredMembers` the matcher
+// strips before scoring are stripped here too, so an ignored property never
+// becomes a row (and therefore never a ribbon or a red mark). The model shows
+// exactly what the decision compared.
 const build = (left, right, opts = {}) => {
 	if (!left || !right) return null;
+	const ignored = ignoredOf(opts);
 	const A = byName(left.properties);
 	const B = byName(right.properties);
-	const names = [...new Set([...A.keys(), ...B.keys()])];
+	const names = [...new Set([...A.keys(), ...B.keys()])].filter((name) => !ignored.has(name));
 	const rows = names.map((name) => {
 		const a = A.get(name) ?? null;
 		const b = B.get(name) ?? null;
@@ -33,8 +40,24 @@ const build = (left, right, opts = {}) => {
 
 		return {
 			name,
-			left: a ? { name, type: a.type ?? "", readonly: !!a.readonly, optional: !!a.optional, ...(a.line ? { line: a.line } : {}) } : null,
-			right: b ? { name, type: b.type ?? "", readonly: !!b.readonly, optional: !!b.optional, ...(b.line ? { line: b.line } : {}) } : null,
+			left: a
+				? {
+						name,
+						type: a.type ?? "",
+						readonly: !!a.readonly,
+						optional: !!a.optional,
+						...(a.line ? { line: a.line } : {}),
+					}
+				: null,
+			right: b
+				? {
+						name,
+						type: b.type ?? "",
+						readonly: !!b.readonly,
+						optional: !!b.optional,
+						...(b.line ? { line: b.line } : {}),
+					}
+				: null,
 			shared,
 			same: shared && sameType,
 		};
@@ -42,17 +65,19 @@ const build = (left, right, opts = {}) => {
 	const shared = rows.filter((r) => r.shared);
 	const agreed = shared.filter((r) => r.same);
 	const signal = score(left, right, opts);
+	const leftCount = [...A.keys()].filter((name) => !ignored.has(name)).length;
+	const rightCount = [...B.keys()].filter((name) => !ignored.has(name)).length;
 
 	return {
 		rows,
 		sharedCount: shared.length,
 		agreedCount: agreed.length,
-		leftCount: A.size,
-		rightCount: B.size,
+		leftCount,
+		rightCount,
 		score: signal.score,
 		hasEvidence: signal.hasEvidence,
 		evidence: signal.evidence,
 	};
 };
 
-export {  build  };
+export { build };

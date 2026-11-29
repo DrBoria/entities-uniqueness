@@ -11,14 +11,15 @@
 // @keystone-6/core package, not a hardcoded word list.
 
 import { SyntaxKind } from "ts-morph";
-import { objectLiteralMembers } from "../normalizer/index.js";
+import { objectLiteralMembers } from "@md-code/entities-uniqueness/normalizer/index";
 
 // Schema builders: @keystone-6/core exports that take a schema object literal
 // (list, relation).
 const SCHEMA_CALLS = new Set(["list", "relation"]);
 
 const detect = (text) =>
-	/from\s*["'][^"']*@keystone-6\/core["']/.test(text) || [...SCHEMA_CALLS].some((name) => new RegExp(`\\b${name}\\s*\\(`).test(text));
+	/from\s*["'][^"']*@keystone-6\/core["']/.test(text) ||
+	[...SCHEMA_CALLS].some((name) => new RegExp(`\\b${name}\\s*\\(`).test(text));
 
 // Find every `name = list({ ... })` / `name = relation({ ... })` binding.
 const findSchemas = (sourceFile) => {
@@ -86,7 +87,6 @@ const FIELD_TYPE = {
 // The builder callee of a field initializer (`text({ ... })` → "text").
 const fieldBuilderOf = (initializer) => {
 	if (!initializer) return null;
-	const { SyntaxKind } = require("ts-morph");
 	if (initializer.getKind() !== SyntaxKind.CallExpression) return null;
 	const expr = initializer.getExpression();
 	if (!expr || expr.getKind() !== SyntaxKind.Identifier) return null;
@@ -94,7 +94,6 @@ const fieldBuilderOf = (initializer) => {
 };
 
 const flattenMembers = (objectLiteralNode) => {
-	const { SyntaxKind } = require("ts-morph");
 	const members = [];
 	for (const member of objectLiteralNode.getProperties()) {
 		const name = member.getName();

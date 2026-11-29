@@ -13,8 +13,8 @@
 
 import * as fs from "node:fs";
 
-import { notice } from "../../notices";
-import { PHRASES, fill } from "../../errorTypes/vocabulary/phrases";
+import { notice } from "@md-code/entities-uniqueness/report/notices";
+import { PHRASES, fill } from "@md-code/entities-uniqueness/report/errorTypes/vocabulary/phrases";
 
 const cache = new Map();
 
@@ -50,4 +50,4 @@ const spanOfPlace = (place) => {
 	return spanOf(place.path, place.line, place.endLine ?? place.line);
 };
 
-export {  readLines, spanOf, spanOfPlace  };
+export { readLines, spanOf, spanOfPlace };

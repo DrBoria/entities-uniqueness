@@ -1,6 +1,6 @@
 "use strict";
 
-import { KIND, SIDE, TIER } from "../../../constants";
+import { KIND, SIDE, TIER } from "@md-code/entities-uniqueness/constants";
 
 // Grouping entities BY SIMILARITY — the page's main axis.
 //
@@ -82,12 +82,16 @@ const buildGroups = (findings) => {
 			count: members.length,
 			maxConfidence: confidences.length ? Math.max(...confidences) : null,
 			minConfidence: confidences.length ? Math.min(...confidences) : null,
-			duplicates: members.filter((m) => m.tier === TIER.Duplicate).length,
+			duplicates: members.filter((m) => m.tier === TIER.Error).length,
 		};
 	});
 
 	// A group of one entity is not a group; keep only components with 2+ members.
-	return groups.filter((g) => g.count >= 2).sort((a, b) => (b.maxConfidence ?? 0) - (a.maxConfidence ?? 0) || b.count - a.count || a.name.localeCompare(b.name));
+	return groups
+		.filter((g) => g.count >= 2)
+		.sort(
+			(a, b) => (b.maxConfidence ?? 0) - (a.maxConfidence ?? 0) || b.count - a.count || a.name.localeCompare(b.name),
+		);
 };
 
-export {  buildGroups  };
+export { buildGroups };

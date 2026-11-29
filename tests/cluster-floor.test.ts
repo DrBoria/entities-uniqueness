@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clusterMatches } from "../matcher/cluster.js";
+import { clusterMatches } from "../matcher/cluster";
 
 // Entities and matches are shaped like the pipeline output: clusterMatches only
 // reads a.id, a.name, b.id, b.name and decision.confidence.
@@ -7,7 +7,7 @@ const ent = (name: string) => ({ id: `x:${name}`, name });
 const match = (a: string, b: string, confidence: number) => ({
 	a: ent(a),
 	b: ent(b),
-	tier: confidence >= 0.85 ? "duplicate" : "extract",
+	tier: confidence >= 0.85 ? "error" : "extract",
 	decision: { confidence },
 });
 

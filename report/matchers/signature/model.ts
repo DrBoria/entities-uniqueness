@@ -7,32 +7,54 @@
 // separate Name group). One row per corresponding method, `same` when the
 // canonical shape key matches.
 
-import { score, sigKey, shapesAgree } from "../../../matcher/signature";
-import { correspondMethods } from "../../../matcher/method-pairs";
-import { score as nameScore, tokenize } from "../../../matcher/name";
+import { score, sigKey, shapesAgree, signatureFacts } from "@md-code/entities-uniqueness/matcher/signature";
+import { correspondMethods } from "@md-code/entities-uniqueness/matcher/method-pairs";
+import { score as nameScore, tokenize } from "@md-code/entities-uniqueness/matcher/name";
+import { ignoredOf } from "@md-code/entities-uniqueness/report/matchers/effective";
 
-const byName = (methods) => {
+const byName = (methods, ignored: Set<string>) => {
 	const map = new Map();
-	for (const m of methods ?? []) if (m && m.name) map.set(m.name, m);
+	for (const m of methods ?? []) if (m && m.name && !ignored.has(m.name)) map.set(m.name, m);
 
 	return map;
 };
 
 const build = (left, right, opts = {}) => {
 	if (!left || !right) return null;
-	const A = byName(left.methods);
-	const B = byName(right.methods);
+	// Only the effective methods are compared: an ignored member never gets a
+	// signature row (and so never a ribbon / red mark).
+	const ignored = ignoredOf(opts);
+	const A = byName(left.methods, ignored);
+	const B = byName(right.methods, ignored);
 	const { pairs } = correspondMethods(new Set(A.keys()), new Set(B.keys()));
 	const rows = pairs.map((p) => {
 		const a = A.get(p.left);
 		const b = B.get(p.right);
 		const ka = sigKey(a);
 		const kb = sigKey(b);
+		// The matcher's OWN per-position verdicts — the report places ribbons for
+		// exactly these facts instead of re-comparing types itself.
+		const facts = signatureFacts(a, b);
 
 		return {
 			name: p.left,
-			left: { key: ka, params: a.params ?? [], paramTypes: a.paramTypes ?? [], returnType: a.returnType ?? "", ...(a.line ? { line: a.line } : {}) },
-			right: { key: kb, params: b.params ?? [], paramTypes: b.paramTypes ?? [], returnType: b.returnType ?? "", ...(b.line ? { line: b.line } : {}) },
+			left: {
+				key: ka,
+				params: a.params ?? [],
+				paramTypes: a.paramTypes ?? [],
+				returnType: a.returnType ?? "",
+				...(a.line ? { line: a.line } : {}),
+			},
+			right: {
+				key: kb,
+				params: b.params ?? [],
+				paramTypes: b.paramTypes ?? [],
+				returnType: b.returnType ?? "",
+				...(b.line ? { line: b.line } : {}),
+			},
+			// Per-parameter-position agreement + the return verdict, one fact each.
+			paramFacts: facts.params,
+			returnSame: facts.returnType.same,
 			same: shapesAgree(a, b),
 			sim: p.sim,
 			...(p.exact ? {} : { renamed: p.right }),
@@ -65,4 +87,4 @@ const build = (left, right, opts = {}) => {
 	};
 };
 
-export {  build  };
+export { build };

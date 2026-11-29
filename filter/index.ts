@@ -7,12 +7,13 @@
 // `{ name, makeTest(tuning) }` that produces such a test from the tuning.
 // A match survives only if no filter rejects it.
 
-import * as dropInheritance from "./drop-inheritance.js";
-import * as dropUsages from "./drop-usages.js";
-import * as dropStoreLinked from "./drop-store-linked.js";
-import * as frameworkResidual from "./framework-residual.js";
+import * as dropInheritance from "./inheritance";
+import * as dropUsages from "./usages";
+import * as dropStoreLinked from "./store-linked";
+import * as frameworkResidual from "./framework-residual";
+import * as dropSameSymbol from "./same-symbol";
 
-const REGISTRY: any[] = [dropInheritance, dropUsages, dropStoreLinked, frameworkResidual];
+const REGISTRY: any[] = [dropInheritance, dropUsages, dropStoreLinked, frameworkResidual, dropSameSymbol];
 
 const applyFilters = (matches, { tuning }: any = {}) => {
 	const tests = REGISTRY.map((f) => ({
@@ -40,4 +41,4 @@ const applyFilters = (matches, { tuning }: any = {}) => {
 	return { kept, dropped };
 };
 
-export {  applyFilters, REGISTRY  };
+export { applyFilters, REGISTRY };

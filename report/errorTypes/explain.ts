@@ -15,7 +15,7 @@ import { SIGNALS } from "./vocabulary/labels";
 import { PHRASES, fill } from "./vocabulary/phrases";
 import { num, pct, showValue } from "./vocabulary/format";
 import { labelOfEvidence } from "./vocabulary/evidence";
-import { KIND, TIER, TONE } from "../../constants";
+import { KIND, TIER, TONE } from "@md-code/entities-uniqueness/constants";
 
 const chips = (evidence) =>
 	Object.entries(evidence ?? {})
@@ -39,13 +39,17 @@ const fastPhrase = (decision) => {
 	const reason = String(decision.reason ?? "");
 	if (reason.startsWith("renamed copy")) return PHRASES.fastRenamedCopy;
 	if (reason.startsWith("same value set")) return PHRASES.fastValueSet;
-	if (reason.startsWith("alias:") || reason.startsWith("store-model copy:") || reason.startsWith("identical shape:")) return reason;
+	if (reason.startsWith("alias:") || reason.startsWith("store-model copy:") || reason.startsWith("identical shape:"))
+		return reason;
 	if (reason.startsWith("values-only pair")) return PHRASES.valuesOnly;
 
 	return null;
 };
 
-const explain = (decision) => {
+// `members` is the EFFECTIVE compared-member set for the pair (per group), or
+// null when the caller has no entity context. It is passed through untouched so
+// the page can read exactly what the decision compared — it never re-derives it.
+const explain = (decision, members = null) => {
 	const totalWeight = SIGNALS.reduce((sum, s) => sum + (decision.weights?.[s.key] ?? 0), 0) || 1;
 	const evidencing = new Set(decision.evidencing ?? SIGNALS.map((s) => s.key));
 
@@ -104,7 +108,14 @@ const explain = (decision) => {
 		});
 	}
 
-	const verdict = decision.tier === TIER.Duplicate ? KIND.Duplicate : decision.tier === TIER.Extract ? KIND.Extract : decision.tier === TIER.Similar ? KIND.Similar : "none";
+	const verdict =
+		decision.tier === TIER.Error
+			? KIND.Duplicate
+			: decision.tier === TIER.Extract
+				? KIND.Extract
+				: decision.tier === TIER.Warn
+					? KIND.Similar
+					: "none";
 
 	return {
 		confidence: decision.confidence ?? 0,
@@ -114,13 +125,20 @@ const explain = (decision) => {
 		weights: decision.weights ?? {},
 		vetoes: [],
 		reason: decision.reason ?? null,
+		// The effective compared members per group — the report models and links
+		// are built from this same set, so the UI shows exactly what was compared.
+		members,
 		signals: rows,
 		why,
 		headline: (() => {
 			const top = [...rows].sort((a, b) => b.contribution - a.contribution)[0];
-			return fill(PHRASES.headline, { confidence: num(decision.confidence), top: top ? top.label : "—", share: pct(top ? top.contribution : 0) });
+			return fill(PHRASES.headline, {
+				confidence: num(decision.confidence),
+				top: top ? top.label : "—",
+				share: pct(top ? top.contribution : 0),
+			});
 		})(),
 	};
 };
 
-export {  explain  };
+export { explain };

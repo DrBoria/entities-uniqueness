@@ -57,13 +57,23 @@ const pluginDir = path.resolve(__dirname, "..");
 const manifestPath = path.join(pluginDir, "tests", "manifest.json");
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { traps: Trap[] };
 
+const { severityOfTier } = require("../dist/constants.js") as { severityOfTier: (tier: string) => string };
+
 const pairKey = (a: string, b: string) => [a, b].sort().join("::");
 
-// The harness verdict rules (adversarial/run.cjs), verbatim.
+// The harness verdict rules (adversarial/run.cjs), verbatim, remapped to the
+// severity vocabulary: duplicate → error, similar → warn|extract|error. The
+// severity comes from the same map the CLI and the ESLint rule read, so an
+// EXTRACT verdict counts as an error here too — one pair, one verdict, extract
+// outranks duplicate (owner's rule).
 const verdict = (expect: string, tiers: string[]): "PASS" | "MISS" | "FAIL" => {
-	if (expect === "none") return tiers.includes("duplicate") ? "FAIL" : "PASS";
-	if (expect === "similar") return tiers.some((t) => ["similar", "extract", "duplicate"].includes(t)) ? "PASS" : "MISS";
-	if (expect === "extract") return tiers.some((t) => ["extract", "duplicate"].includes(t)) ? "PASS" : "MISS";
+	const isError = tiers.some((tier) => severityOfTier(tier) === "error");
+	const isExtract = tiers.includes("extract");
+	const isWarn = tiers.includes("warn");
+	if (expect === "none") return isError ? "FAIL" : "PASS";
+	if (expect === "similar") return isWarn || isExtract || isError ? "PASS" : "MISS";
+	if (expect === "extract") return isExtract || isError ? "PASS" : "MISS";
+	if (expect === "duplicate") return isError ? "PASS" : "MISS";
 
 	return tiers.includes(expect) ? "PASS" : "MISS";
 };
