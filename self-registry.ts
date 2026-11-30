@@ -6,6 +6,7 @@ import * as path from "node:path";
 import * as crypto from "node:crypto";
 
 import { buildConfig, collectFiles, extractEntities } from "./main";
+import { releaseFile, resetProject } from "./normalizer";
 import { buildCatalogEnvelope } from "./catalog-record";
 import { writeAtomic } from "./report/output";
 import { resolveIndexFile, sectionGate } from "@md-code/utils/node/index-cache";
@@ -24,6 +25,11 @@ import { fingerprintFor, SECTION_NAME, SECTION_VERSION } from "./index-facts";
 // catalog is written as-is (better a slightly stale catalog than a frozen
 // editor). The per-file cache makes the fast path ~0ms and a single changed
 // file ~100-300ms.
+
+// The same number the CLI walk and the rule's live parse use: the program is dropped
+// whole this often, because a source file's node/checker layer is not freed by
+// removing the file (main.ts, `indexFactsOnly`; index.ts, `releaseParsed`).
+const PROGRAM_RESET_FILES = 500;
 
 const cachePathFor = (root) => {
 	const key = crypto.createHash("md5").update(path.resolve(root)).digest("hex");
@@ -223,6 +229,7 @@ const refreshCatalog = (config, { budgetMs = 30000 } = {}) => {
 	let changed = 0;
 	let pruned = 0;
 	let budgetHit = false;
+	let walked = 0;
 
 	for (const { file, rel } of files) {
 		seen.add(rel);
@@ -239,7 +246,17 @@ const refreshCatalog = (config, { budgetMs = 30000 } = {}) => {
 			break;
 		}
 		try {
-			const entities = extractEntities([{ file, rel }], pipeline); // already carries sourceFile: rel
+			let entities;
+			try {
+				entities = extractEntities([{ file, rel }], pipeline); // already carries sourceFile: rel
+			} finally {
+				// The walk keeps one file's facts, never the program that read them: the
+				// same retention that made an ESLint run over 2 250 files hold a gigabyte
+				// held this loop too (index.ts, releaseParsed).
+				releaseFile(file);
+				walked += 1;
+				if (walked % PROGRAM_RESET_FILES === 0) resetProject();
+			}
 			cache.files[rel] = { mtimeMs: stat.mtimeMs, size: stat.size, entities };
 			changed += 1;
 		} catch (err) {

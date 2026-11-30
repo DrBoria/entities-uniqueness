@@ -177,6 +177,7 @@ loads the options itself) refuses an unknown option key (`[entities-uniqueness] 
 | `indexPath`         | `.turbo/md-code/file-index.jsonl`   | The shared file index the per-file parser facts are read from and written to, relative to `root` (or absolute). `off` disables it and parses every file on every run                                                                        |
 | `cache`             | `true`                              | Maintain the catalog automatically on every lint (self-catalog). `false` only reads the catalog from disk                                                                                                                                   |
 | `warmIndex`         | `true`                              | On a cold index, ask for one detached `scripts/index-warm.mjs` run. `false` never asks                                                                                                                                                      |
+| `memoryBudget`      | `512`                               | The heap a run may use, in megabytes. At 80 % of it the facts it holds are flushed to the index, the parse program is dropped, and one line says so on stderr (`entities-uniqueness: flushed at 411 MB of 512 (index, a.ts)`). A budget, never a `--max-old-space-size` argument: the run measures itself against this number whatever the process was started with |
 | `knownDuplicates`   | `[]`                                | Accepted duplicates: `[[globA, globB], ...]` pairs of file-set globs whose findings are not reported                                                                                                                                        |
 
 ## CLI
@@ -273,6 +274,37 @@ the cross-file input of a record changed.
   checkout or a lock held elsewhere silently falls back to parsing, and the tool's results
   never depend on it. `indexPath` does not change what is found; `thresholds`, `weights`,
   `include`/`exclude`, `requireExported` and `roots` do, and they are not part of the cache key.
+
+### Index and memory
+
+The index is not only a cache — it is what lets a run of any size stay inside a fixed
+heap. The order is the same for the three `md-code` uniqueness tools:
+
+- **Facts go to the index, one file at a time.** A file is parsed, its entities (or utils,
+  or components) are written to its own record in the section, and the file is released
+  before the next one is read. The entity's text lives in that record and nowhere else:
+  pairs, findings and report rows carry a reference (`file#name`), never a second copy.
+- **The parse program is dropped every 500 files.** Releasing a source file gives its text
+  back but not the node/checker layer the TypeScript parser keeps per file, and that
+  residue — not the entities — is what grew a 10 000-file walk to over a gigabyte.
+  `resetProject` (normalizer) throws the whole program away and rebuilds it on the next
+  file, which is why the peak stays flat instead of rising with the repository.
+- **The budget is a flush trigger.** A run measures itself against `memoryBudget` (the
+  heap Node was given, if no budget is configured) after every parsed file. Above 80 % it
+  flushes what it has pending, drops the program, and prints one line. The line is the
+  event, not a postscript written on the way to the crash.
+- **The page is written piece by piece.** The overview shell hands the document over as
+  parts (`renderHtmlParts`): the head, then one escaped piece per record, then the prebuilt
+  bundle and the tail, each written straight to the descriptor. The largest string alive
+  while the page is written is one record, not one report — the same bytes as before, one
+  copy fewer.
+
+Nothing here changes what a run finds: the index is a cache, so a warm run and a cold one
+produce the same entities, the same pairs, and the same findings, and the tests hold the
+two against each other. What changed is only how much of the tree a run has to hold at
+once — on a 10 000-file synthetic repository the index-only walk peaks below 512 MB and
+finishes under a two-minute budget, where the same walk previously died with
+`FATAL ERROR: Ineffective mark-compacts near heap limit`.
 
 The self-catalog keeps the *catalog* fresh the same way: on every lint the rule walks
 `roots`, re-parses only the files whose mtime+size changed (per-file cache in

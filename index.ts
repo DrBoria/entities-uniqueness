@@ -11,6 +11,7 @@ import { catalogGate, refreshCatalog, requestWarmFor } from "./self-registry";
 import { resolveTuning } from "./tuning";
 import { severityOfTier } from "./constants";
 import { overviewFor, recordFile, recordMatch } from "./overview";
+import { releaseFile, resetProject } from "./normalizer";
 import { matchSide } from "./catalog-record";
 
 const DEFAULT_EXPORT = "reports/entities-catalog.json";
@@ -93,6 +94,22 @@ const isKnownDuplicate = (fileA, fileB, knownDuplicates) => {
 // catalog stores ({a, b, confidence, tier, reason}), limited to pairs that
 // involve the current file. Returns null when the file cannot be parsed or no
 // live source is available (in which case the caller falls back to the catalog).
+// THE LINT PROCESS IS A LONG WALK TOO. Every linted file is extracted through the
+// shared ts-morph program, and the program keeps a node/checker layer per file that
+// removing the file does not give back: an ESLint run over 2 250 files held 1 GB of it.
+// So the file is released as soon as its matches are computed, and the whole program is
+// dropped every PROGRAM_RESET_FILES files — the same rule the CLI walk follows
+// (main.ts, `indexFactsOnly`). Nothing about a finding depends on the program: the
+// extraction of one file is complete before the file is released.
+const PROGRAM_RESET_FILES = 500;
+let filesParsed = 0;
+
+const releaseParsed = (file) => {
+	releaseFile(file);
+	filesParsed += 1;
+	if (filesParsed % PROGRAM_RESET_FILES === 0) resetProject();
+};
+
 const computeLiveMatches = ({ context, options, root, relPath, catalog }) => {
 	try {
 		// ESLint 9/10 expose the source as the `context.sourceCode` property;
@@ -109,11 +126,13 @@ const computeLiveMatches = ({ context, options, root, relPath, catalog }) => {
 						: null;
 		if (text === null) return null;
 
-		const currentEntities = extractEntities(
-			[{ file: filenameOf(context, root), rel: relPath }],
-			liveConfig(options, catalog),
-			{ [relPath]: text },
-		);
+		const file = filenameOf(context, root);
+		let currentEntities;
+		try {
+			currentEntities = extractEntities([{ file, rel: relPath }], liveConfig(options, catalog), { [relPath]: text });
+		} finally {
+			releaseParsed(file);
+		}
 		if (!currentEntities || currentEntities.length === 0) return [];
 
 		// The cached catalog's entities for every OTHER file are the comparison
@@ -254,6 +273,9 @@ const createRule = (severityTarget) => {
 						},
 						catalogPath: { type: "string", description: "Alias of `exportPath`." },
 						weights: { type: "object" },
+						// The heap this tool plans for, in MB (default 512): it decides WHEN a run
+						// flushes to the index and says so on stderr, never what it finds.
+						memoryBudget: { type: "number" },
 						thresholds: { type: "object" },
 						include: { type: "array" },
 						exclude: { type: "array" },

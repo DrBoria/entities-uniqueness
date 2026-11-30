@@ -9,9 +9,17 @@ import { createRequire } from "node:module";
 // `createRequire` keeps it out of the module's import graph.
 const lazyRequire = createRequire(__filename);
 
-import { findRepoRoot, isIgnored, DEFAULT_EXTS, DEFAULT_IGNORE_DIRS, loadRuleOptions, loadCatalog } from "./config";
+import {
+	findRepoRoot,
+	isIgnored,
+	DEFAULT_EXTS,
+	DEFAULT_IGNORE_DIRS,
+	DEFAULT_MEMORY_BUDGET,
+	loadRuleOptions,
+	loadCatalog,
+} from "./config";
 import { walk, relPosix, writeJson } from "./utils";
-import { parseAndExtract, setTsConfig } from "./normalizer";
+import { parseAndExtract, releaseFile, resetProject, setTsConfig } from "./normalizer";
 import { normalizeEntities } from "./frameworks/entrypoint";
 import { matchSignals, createComparisonCache } from "./matcher";
 import { createHeritageContext } from "./matcher/heritage";
@@ -37,8 +45,9 @@ import { TIER, verdictRank, severityOfTier } from "./constants";
 import { suggest } from "./suggester";
 import { renderEntityReport } from "./report";
 import { buildCatalogEnvelope } from "./catalog-record";
-import { absPathOf, pruneFacts, sectionFor } from "./index-facts";
+import { absPathOf, factsStream, pruneFacts, sectionFor, FLUSH_FILES } from "./index-facts";
 import { canonicalRoot, compactIndex } from "@md-code/utils/node/index-cache";
+import { heapBudget, heapUsedMb, nearLimit, reportMemory } from "@md-code/utils/node/memory";
 import type { Json } from "@md-code/utils/node/index-cache";
 import * as log from "./logger";
 
@@ -187,7 +196,24 @@ const buildConfig = (root, ruleOptions, args) => {
 		ignoreDirs,
 		verbose: args.verbose,
 		out: args.out,
+		// The heap this run is allowed to spend, in MB — the rule option when the config
+		// names one, else the tool's own default (config.ts, `DEFAULT_MEMORY_BUDGET`).
+		// `heapBudget` in utils/node/memory turns it into the numbers a flush is measured
+		// against.
+		memoryBudget: typeof ro.memoryBudget === "number" ? ro.memoryBudget : DEFAULT_MEMORY_BUDGET,
 	};
+};
+
+// ONE LINE WHEN THE RUN IS CLOSE TO ITS BUDGET. utils/node/memory owns the arithmetic
+// and the sentence; this is the phase the run was in and what it had counted. Called at
+// the phase boundaries (after an index batch, before matching, before a page), never in
+// a hot loop: the report dedupes per (phase, file) anyway, so a loop can call it too.
+const memoryCheck = (config, phase, file = null, counts = null) => {
+	const limitMb = heapBudget(config.memoryBudget);
+	const numbers = { usedMb: heapUsedMb(), limitMb };
+	if (!nearLimit(numbers)) return null;
+
+	return reportMemory({ ...numbers, tool: "entities-uniqueness", phase, file, counts });
 };
 
 // A `.d.ts` that sits beside a same-basename source file is an EMITTED
@@ -227,6 +253,42 @@ const collectFiles = (roots, repoRoot, config) => {
 	return { files: out, count };
 };
 
+// ONE FILE'S FINISHED ENTITY LIST — the body `extractEntities` runs per file, kept
+// separate so a run that only fills the index can use it without keeping the result.
+// `null` means the file could not be parsed (reported once, and NOT stored: the next
+// run tries it again, which is what a parse failure has always meant).
+const entitiesOfFile = (file, rel, config, text?) => {
+	let ctx;
+	try {
+		ctx = parseAndExtract(file, { requireExported: config.requireExported, text });
+	} catch (err) {
+		console.warn(`[entities-uniqueness] could not parse ${rel}: ${err && err.message ? err.message : err}`);
+
+		return null;
+	}
+	const base = ctx.entities;
+	if (log.enabled() && config.verbose)
+		log.stage("normalizer:before", { file: rel, entities: base.map((e) => ({ name: e.name, kind: e.kind })) });
+	const normalized = normalizeEntities(base, ctx);
+	const records = [];
+	for (const e of normalized) {
+		const withPath = { ...e, sourceFile: rel };
+		if (log.enabled() && config.verbose)
+			log.stage("normalizer:after", {
+				file: rel,
+				name: e.name,
+				kind: e.kind,
+				framework: e.framework,
+				props: e.properties.length,
+				methods: e.methods.length,
+				exported: e.exported,
+			});
+		records.push(withPath);
+	}
+
+	return records;
+};
+
 // Extract + framework-normalize entities from a set of files.
 const extractEntities = (files, config, texts?) => {
 	const entities = [];
@@ -245,34 +307,10 @@ const extractEntities = (files, config, texts?) => {
 			for (const e of cached) entities.push(e);
 			continue;
 		}
-		let ctx;
-		try {
-			const text = texts && Object.prototype.hasOwnProperty.call(texts, rel) ? texts[rel] : undefined;
-			ctx = parseAndExtract(file, { requireExported: config.requireExported, text });
-		} catch (err) {
-			console.warn(`[entities-uniqueness] could not parse ${rel}: ${err && err.message ? err.message : err}`);
-			continue;
-		}
-		const base = ctx.entities;
-		if (log.enabled() && config.verbose)
-			log.stage("normalizer:before", { file: rel, entities: base.map((e) => ({ name: e.name, kind: e.kind })) });
-		const normalized = normalizeEntities(base, ctx);
-		const records = [];
-		for (const e of normalized) {
-			const withPath = { ...e, sourceFile: rel };
-			if (log.enabled() && config.verbose)
-				log.stage("normalizer:after", {
-					file: rel,
-					name: e.name,
-					kind: e.kind,
-					framework: e.framework,
-					props: e.properties.length,
-					methods: e.methods.length,
-					exported: e.exported,
-				});
-			entities.push(withPath);
-			records.push(withPath);
-		}
+		const text = texts && Object.prototype.hasOwnProperty.call(texts, rel) ? texts[rel] : undefined;
+		const records = entitiesOfFile(file, rel, config, text);
+		if (records === null) continue;
+		for (const e of records) entities.push(e);
 		if (section && abs !== null) section.put(abs, records);
 	}
 	if (section) {
@@ -581,6 +619,7 @@ const runPipeline = (config) => {
 	const { files, count } = collectFiles(config.roots, config.root, config);
 	if (log.enabled()) log.stage("collector:after", { fileCount: count, files: files.map((f) => f.rel) });
 	const entities = extractEntities(files, config);
+	memoryCheck(config, "match", null, { entities: entities.length });
 	// The full pipeline is the only run that knows every file of the tree, so it is the
 	// only one that can tell the index which of its records describe files that are
 	// gone: a moved, renamed or deleted file leaves this tool's facts behind, and the
@@ -652,6 +691,81 @@ const runPipeline = (config) => {
 };
 
 // One comparison cache for the WHOLE run: `matchPairs` and every
+// A WARM RUN THAT WRITES NO CATALOG HAS NOTHING TO MATCH. `--index-only` exists to fill
+// this tool's section of the index for the next editor start. Without `--out` the
+// catalog is not written, the reports are skipped and nothing downstream of the parser
+// is printed anywhere — yet the pipeline still built the whole entity set, every pair
+// between them and the trees over them, which is what held a 10 000-file workspace
+// above the heap it was given. So this path parses ONE file, hands its facts to the
+// index and lets them go: the peak is a file, one batch of facts and the index's own
+// headers, whatever the size of the project. It is the same facts under the same
+// staleness rules as `extractEntities` (index-facts, factsStream), so a warm run and a
+// full run store the same records.
+// How often the streaming index run throws the parser's program away. One program per
+// 500 files: small enough that the residue never matters, large enough that the rebuild
+// (the ambient declarations, the next file's imports) is not the cost of the run.
+const PROGRAM_RESET_FILES = 500;
+
+const indexFactsOnly = (config) => {
+	const { files, count } = collectFiles(config.roots, config.root, config);
+	setTsConfig(config.tsconfig);
+	const stream = config.root && files.length > 0 ? factsStream<Json[]>(config) : null;
+	let entityCount = 0;
+	let parsed = 0;
+	for (const { file, rel } of files) {
+		if (stream === null) {
+			const records = entitiesOfFile(file, rel, config);
+			if (records !== null) {
+				parsed += 1;
+				entityCount += records.length;
+				releaseFile(file);
+				if (parsed % PROGRAM_RESET_FILES === 0) resetProject();
+			}
+			memoryCheck(config, "index", rel, { files: parsed });
+			continue;
+		}
+		const abs = absPathOf(config, file);
+		const known = stream.lookup(abs);
+		if (known.facts !== null) {
+			entityCount += known.facts.length;
+			continue;
+		}
+		const records = entitiesOfFile(file, rel, config);
+		if (records === null) continue;
+		parsed += 1;
+		entityCount += records.length;
+		stream.put(abs, records, known.stamp);
+		// The parser holds every file it has read (normalizer, releaseFile): this run
+		// keeps one file at a time, so the parser must too, or the walk accumulates the
+		// repository it is walking. The program is dropped whole every
+		// PROGRAM_RESET_FILES files: removing a source file gives its text back but not
+		// the node/checker layer ts-morph keeps per file, and that residue was ~660 MB
+		// of a 10 000-file walk (normalizer, resetProject).
+		releaseFile(file);
+		if (parsed % PROGRAM_RESET_FILES === 0) resetProject();
+		// THE BUDGET IS A FLUSH TRIGGER, NOT A POSTSCRIPT. Whatever is pending goes to
+		// the index when a batch is full AND when the heap has reached 80 % of the budget
+		// — the line `memoryCheck` prints is the same event, so a run that fills its
+		// memory settles what it holds instead of dying with it.
+		const atLimit = memoryCheck(config, "index", rel, { files: parsed });
+		if (atLimit !== null || stream.pending() >= FLUSH_FILES) {
+			const flushed = stream.flush();
+			if (flushed.warning) console.warn(`[entities-uniqueness] ${flushed.warning}`);
+		}
+	}
+	if (stream) {
+		const written = stream.finish();
+		if (written.warning) console.warn(`[entities-uniqueness] ${written.warning}`);
+	}
+	// The walk above is the only one that knows every file of the tree, so it is the
+	// one that tells the index which of its records describe files that are gone
+	// (index-cache, pruneSection).
+	const pruned = pruneFacts(config, files);
+	if (pruned && pruned.warning) console.warn(`[entities-uniqueness] ${pruned.warning}`);
+
+	return { files: count, entityCount, parsed, entities: [], matches: [] };
+};
+
 // `matchEntityAgainst` called inside it share the same memo, so a comparison
 // reached through two paths is computed once. The cache dies with the run —
 // `clear()` in `finally`, and it is never module-global.
@@ -785,23 +899,25 @@ const main = async (argv) => {
 		if (missing.length) fail(`roots not found: ${missing.join(", ")} — check roots in the rule options or pass --roots`);
 	}
 
-	const result = run(config);
+	// --index-only: the pass below IS the job — the extraction is what writes this tool's
+	// section of the shared index, and the catalog is the other half of what a cold editor
+	// needs. WHEN THE RUN WRITES NO CATALOG, MATCHING IS NOBODY'S ANSWER: the reports are
+	// skipped and there is no artifact to carry a pair, so `indexFactsOnly` fills the
+	// index file by file and the pipeline (every entity, every pair, all in memory) is not
+	// run at all. With `--out` the full pipeline runs, not a cut-down one, so the catalog
+	// a warm writes is the catalog a full run would: same file count, same entities, same
+	// pairs. The index is compacted on the way out, because a warm run has just rewritten
+	// stale records and the lines they replace are dead weight for every reader.
+	// THE CATALOG IS WRITTEN ONLY WHEN ASKED FOR (`--out`): a warm run (`pnpm index:warm`)
+	// names the file it wants, and a bare `--index-only` must leave nothing behind but the
+	// index. `--files` is a partial scan and must never clobber a folder-wide catalog with
+	// one file's worth.
+	const askedForCatalog = Boolean(config.out) && !config.files?.length;
+	const result = args.indexOnly && !askedForCatalog ? indexFactsOnly(config) : run(config);
 	if (!config.files?.length && result.files === 0)
 		fail(`no files found under ${config.roots.join(", ")} (0 file(s) scanned) — check the folder, exts and ignoreDirs`);
 
-	// --index-only: the pass above IS the job — `extractEntities` inside the pipeline
-	// is what writes this tool's section of the shared index, and the catalog is the
-	// other half of what a cold editor needs. The full pipeline runs (not a cut-down
-	// one) so the catalog a warm writes is the catalog a full run would: same file
-	// count, same entities, same pairs. Only the reports below are skipped. The index
-	// is compacted on the way out, because a warm run has just rewritten stale records
-	// and the lines they replace are dead weight for every reader.
 	if (args.indexOnly) {
-		// THE CATALOG IS WRITTEN ONLY WHEN ASKED FOR (`--out`): a warm run
-		// (`pnpm index:warm`) names the file it wants, and a bare `--index-only` must
-		// leave nothing behind but the index. `--files` is a partial scan and must
-		// never clobber a folder-wide catalog with one file's worth.
-		const askedForCatalog = Boolean(config.out) && !config.files?.length;
 		const warmPath = askedForCatalog ? writeCatalog(config, result) : null;
 		console.error(
 			`[entities-uniqueness] index-only: wrote ${warmPath ? path.relative(process.cwd(), warmPath) : "(index only: no catalog written)"} (${result.entityCount} entit${result.entityCount === 1 ? "y" : "ies"}, ${result.files} file(s) scanned)`,
@@ -829,6 +945,7 @@ const main = async (argv) => {
 		const { collectOverviewData, writeOverview } = lazyRequire("./report/user-report");
 		const comp = { ...result, ignoredMembers: config.ignoredMembers, tuning: config.tuning };
 		const data = collectOverviewData({ comp, repoRoot: config.root, config, catalogPath: exportPath });
+		memoryCheck(config, "page", null, { findings: data.findings.length });
 		const written = writeOverview(data, resolveAgainst(args.overview, config.root));
 		console.error(
 			`[entities-uniqueness] wrote overview ${path.relative(process.cwd(), written.path)} (${data.findings.length} finding(s), ${Math.round(written.bytes / 1024)} kB)`,
@@ -863,6 +980,9 @@ if (require.main === module) {
 
 export {
 	run,
+	runPipeline,
+	indexFactsOnly,
+	entitiesOfFile,
 	main,
 	parseArgs,
 	buildConfig,

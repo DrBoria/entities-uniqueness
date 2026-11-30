@@ -46,14 +46,14 @@ const spanForPlace = (repoRoot, item) => {
 	};
 };
 
-const buildPair = ({ finding, repoRoot, candidates, opts }) => {
+const buildPair = ({ finding, repoRoot, candidates, opts, entities }) => {
 	const left = spanForPlace(repoRoot, finding.left);
 	const right = spanForPlace(repoRoot, finding.right);
 	if (!left || !right || left.missing || right.missing) return null;
 
 	const leftEntity = candidates.get(`${finding.left.path}#${finding.left.name}`);
 	const rightEntity = candidates.get(`${finding.right?.path}#${finding.right?.name}`);
-	const analysis = analyze(leftEntity, rightEntity, { ...opts, entities: [...candidates.values()] });
+	const analysis = analyze(leftEntity, rightEntity, { ...opts, entities });
 	const links = linksBySignal(analysis, leftEntity, rightEntity, { left, right });
 	const cli = findingText(finding, candidates, opts);
 
@@ -85,12 +85,17 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 		ignoredMembers: comp.ignoredMembers ?? config.ignoredMembers ?? [],
 		tuning: comp.tuning ?? config.tuning ?? {},
 	};
+	// THE SAME ENTITY LIST FOR EVERY PAIR. `analyze` reads it (a member link may name
+	// an entity from a third file) and never writes it, so one array serves the whole
+	// page; the copy per pair was one array of every entity of the workspace per
+	// finding — the page's own peak, and garbage the moment the pair was serialized.
+	const entities = [...candidates.values()];
 
 	const pairs = [];
 	const pairsById = new Map();
 	for (const finding of findings) {
 		if (!DIFFABLE.has(finding.kind)) continue;
-		const pair = buildPair({ finding, repoRoot, candidates, opts });
+		const pair = buildPair({ finding, repoRoot, candidates, opts, entities });
 		if (!pair) continue;
 		pairs.push(pair);
 		pairsById.set(finding.id, pair.findingId);

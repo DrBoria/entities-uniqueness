@@ -91,6 +91,15 @@ const catalogTarget = (root: string, target: string): string => {
 // An option this rule does not know is a configuration mistake, not a
 // default: silently ignoring it is how a repository ends up with a report whose
 // lanes weigh nothing while the comparator decided on its own defaults.
+// THE HEAP A RUN PLANS FOR. The brief this option comes from is per tool: half a
+// gigabyte, which is what an editor's single ESLint process has to fit three tools,
+// their pages and TypeScript into. A script that never passes `--max-old-space-size`
+// still gets a heap of gigabytes, so the process's own limit is the wrong number to
+// measure against — it says "plenty of room" right up to the flush line. `memoryBudget`
+// is that number, in MB; the shared `heapBudget` falls back to the heap Node was given
+// for a caller that has none.
+const DEFAULT_MEMORY_BUDGET = 512;
+
 const KNOWN_OPTIONS = [
 	"cache",
 	"catalog",
@@ -104,6 +113,7 @@ const KNOWN_OPTIONS = [
 	"include",
 	"indexPath",
 	"knownDuplicates",
+	"memoryBudget",
 	"overviewPath",
 	"requireExported",
 	"root",
@@ -140,6 +150,17 @@ const checkOptions = (o: Record<string, unknown>) => {
 					`[entities-uniqueness] weights.${lane} must be a number from 0 to 1 (got ${JSON.stringify(value)}).`,
 				);
 			}
+		}
+	}
+	// The heap this tool may spend, in MB. A number, and a positive one: the budget is
+	// what `utils/node/memory` compares the run against, and a zero, negative or
+	// non-numeric value is "no budget", which reads as a typo in the one place where a
+	// typo stays invisible until the run dies.
+	if (o.memoryBudget !== undefined && o.memoryBudget !== null) {
+		if (typeof o.memoryBudget !== "number" || !Number.isFinite(o.memoryBudget) || o.memoryBudget <= 0) {
+			throw new Error(
+				`[entities-uniqueness] memoryBudget must be a positive number of megabytes (got ${JSON.stringify(o.memoryBudget)}).`,
+			);
 		}
 	}
 };
@@ -191,6 +212,9 @@ const normalizeOptions = (opts, anchorFile = null) => {
 		index: o.indexPath === undefined ? null : o.indexPath,
 		cache: o.cache !== false,
 		warmIndex: o.warmIndex !== false,
+		// MB the run may spend before it settles what it holds
+		// (utils/node/memory). Unset means the heap Node was given.
+		memoryBudget: typeof o.memoryBudget === "number" ? o.memoryBudget : DEFAULT_MEMORY_BUDGET,
 	};
 };
 
@@ -379,6 +403,7 @@ export {
 	RULE_NAME,
 	RULE_SHORT,
 	DEFAULT_EXCLUDE,
+	DEFAULT_MEMORY_BUDGET,
 	DEFAULT_EXTS,
 	DEFAULT_IGNORE_DIRS,
 	DEFAULT_ROOT_MARKERS,

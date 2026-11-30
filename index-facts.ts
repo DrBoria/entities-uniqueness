@@ -37,7 +37,7 @@ import {
 	toolFingerprint,
 	writeSection,
 } from "@md-code/utils/node/index-cache";
-import type { Json, SectionEntry } from "@md-code/utils/node/index-cache";
+import type { FileStamp, Json, SectionEntry } from "@md-code/utils/node/index-cache";
 
 const SECTION_NAME = "entities";
 // Bump when the stored facts change meaning (a new record field, a renamed
@@ -176,6 +176,91 @@ const sectionFor = <F extends Json>(config, args: { files: { file: string }[] })
 	};
 };
 
+// A WARM RUN FILLS THE INDEX; IT DOES NOT NEED THE WHOLE INDEX IN MEMORY. `sectionFor`
+// answers for a list of files all at once, so a 10 000-file workspace decodes 10 000
+// records before the first one is used, and the caller's freshly parsed entities sit on
+// top of them until the run ends: that is the shape that took a 4 GB heap. This is the
+// same section asked ONE FILE AT A TIME — the caller parses a file, hands its facts over
+// and lets the array die with the iteration — with the writes landing in batches, so a
+// batch is the most this ever holds. Semantics are sectionFor's: the same staleness test
+// (record status, schema version, tool fingerprint, the record's own stat), the same
+// stamps, the same warnings.
+const FLUSH_FILES = 250;
+
+type FactsStream<F extends Json> = {
+	// The facts stored for this file and still good (`facts: null` means parse it), and
+	// the stamp they must be written with — the plan's stat, taken before the read.
+	lookup: (abs: string) => { facts: F | null; stamp: FileStamp | undefined };
+	put: (abs: string, facts: F, stamp: FileStamp | undefined) => void;
+	// How many facts are waiting for a write.
+	pending: () => number;
+	// Write and flush what is pending. Called by the caller every `FLUSH_FILES`, and
+	// safe to call with nothing pending.
+	flush: () => { written: number; bytes: number; warning: string | null };
+	// The last flush, with the tombstone prune `sectionFor.finish` also does.
+	finish: () => { written: number; bytes: number; warning: string | null };
+};
+
+// `null` means "no index for this run": the caller parses everything, as before.
+const factsStream = <F extends Json>(config): FactsStream<F> | null => {
+	const opened = openIndexSection({ root: config.root, option: config.index });
+	if (opened === null) return null;
+
+	const tool = fingerprintFor(config);
+	let entries: SectionEntry[] = [];
+	const totals = { written: 0, bytes: 0 };
+
+	const write = (drop: readonly string[]) => {
+		const result = writeSection<F>({
+			index: opened.handle,
+			file: opened.file,
+			name: SECTION_NAME,
+			v: SECTION_VERSION,
+			tool,
+			entries,
+			drop,
+		});
+		entries = [];
+		totals.written += result.written;
+		totals.bytes += result.bytes;
+		let warning: string | null = null;
+		if (result.warning !== null) {
+			if (first("write", opened.file)) warning = writeFailed(opened.file, result.warning);
+		} else if (result.compactionWarning !== null && first("compaction", opened.file)) {
+			warning = compactionDeferred(opened.file, result.compactionWarning);
+		}
+
+		return warning;
+	};
+
+	return {
+		// One file, one plan: the stat and the record decode are the only work, and both
+		// die with the answer.
+		lookup: (abs): { facts: F | null; stamp: FileStamp | undefined } => {
+			const plan = planSection<F>({ index: opened.handle, name: SECTION_NAME, v: SECTION_VERSION, tool, files: [abs] });
+
+			return { facts: (plan.cached.get(abs) as F | undefined) ?? null, stamp: plan.stamps.get(abs) };
+		},
+		put: (abs, facts, stamp) => {
+			entries.push({ path: abs, facts, stamp });
+		},
+		pending: () => entries.length,
+		flush: () => {
+			const warning = entries.length === 0 ? null : write([]);
+
+			return { written: totals.written, bytes: totals.bytes, warning };
+		},
+		finish: () => {
+			// A vanished file leaves a tombstone whose data this tool knows nothing about,
+			// so the section owner drops its own section from it here, and only its own
+			// (see `sectionFor.finish`).
+			const warning = write(opened.handle.tombstones());
+
+			return { written: totals.written, bytes: totals.bytes, warning };
+		},
+	};
+};
+
 const absPathOf = absOf;
 
 // A full run walks the whole tree, so it can answer what a single linted file
@@ -210,4 +295,4 @@ const pruneFacts = (
 	return { marked: pruned.marked, dropped: pruned.dropped, warning };
 };
 
-export { sectionFor, pruneFacts, fingerprintFor, absPathOf, SECTION_NAME, SECTION_VERSION };
+export { sectionFor, factsStream, pruneFacts, fingerprintFor, absPathOf, SECTION_NAME, SECTION_VERSION, FLUSH_FILES };

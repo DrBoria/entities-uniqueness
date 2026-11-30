@@ -57,9 +57,21 @@ const setTsConfig = (configPath) => {
 	const next = configPath ? path.resolve(configPath) : null;
 	if (next === explicitConfig) return;
 	explicitConfig = next;
+	resetProject();
+};
+
+// FORGET THE PROGRAM. The project is a cache of everything read so far: its source
+// files, their nodes and the checker's answers about them. A run of one file wants that
+// cache; a run of a repository wants it to end, because the cache is the size of the
+// repository (measurably so: 10 000 files held ~660 MB even with every source file
+// removed after use, which is the AST-and-node layering ts-morph keeps per file rather
+// than the source text). Dropping it costs one program rebuild — the ambient `.d.ts`
+// files and the next file's imports — and gives all of it back.
+const resetProject = () => {
 	project = null;
 	projectConfig = undefined;
 	fileCache.clear();
+	ambientCache.clear();
 };
 
 const configFor = (file) => {
@@ -746,7 +758,41 @@ const parseAndExtract = (file, options: any = {}) => {
 	return { entities, sourceFile, text, imports };
 };
 
+// ONE FILE AT A TIME MEANS LETTING IT GO. The program is shared across files and must
+// be — a type imported from another file is only a type when the program can resolve
+// it — but every parsed file stays in it as an AST and as a checker unit, and so does
+// `fileCache`. A run that walks a whole repository therefore accumulates the repository:
+// the index run died at 1.2 GB on 10 000 files while every entity had ALREADY been
+// handed to the index, which is what says the parser was holding it, not the caller.
+// Dropping the source file once its entities are taken is safe: module resolution reads
+// from disk on demand, so a later file that imports this one brings it back for exactly
+// as long as that question needs it.
+const releaseFile = (file) => {
+	if (project === null) return false;
+	const cached = fileCache.get(file);
+	fileCache.delete(file);
+	const source = cached ?? project.getSourceFile(file);
+	if (!source) return false;
+	try {
+		project.removeSourceFile(source);
+
+		return true;
+	} catch {
+		return false;
+	}
+};
+
 // Convenience: entities from a file on disk.
 const extractFromFile = (file) => parseAndExtract(file).entities;
 
-export { GENERIC_TYPES, canonicalType, extractFromFile, inferType, objectLiteralMembers, parseAndExtract, setTsConfig };
+export {
+	GENERIC_TYPES,
+	canonicalType,
+	extractFromFile,
+	inferType,
+	objectLiteralMembers,
+	parseAndExtract,
+	releaseFile,
+	resetProject,
+	setTsConfig,
+};
