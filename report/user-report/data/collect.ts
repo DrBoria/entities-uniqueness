@@ -148,4 +148,4 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 	};
 };
 
-export { collectOverviewData, spanForPlace };
+export { collectOverviewData, spanForPlace, buildPair, countBy, DIFFABLE };

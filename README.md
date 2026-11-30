@@ -179,6 +179,7 @@ loads the options itself) refuses an unknown option key (`[entities-uniqueness] 
 | `warmIndex`         | `true`                              | On a cold index, ask for one detached `scripts/index-warm.mjs` run. `false` never asks                                                                                                                                                      |
 | `memoryBudget`      | `512`                               | The heap a run may use, in megabytes. At 80 % of it the facts it holds are flushed to the index, the parse program is dropped, and one line says so on stderr (`entities-uniqueness: flushed at 411 MB of 512 (index, a.ts)`). A budget, never a `--max-old-space-size` argument: the run measures itself against this number whatever the process was started with |
 | `knownDuplicates`   | `[]`                                | Accepted duplicates: `[[globA, globB], ...]` pairs of file-set globs whose findings are not reported                                                                                                                                        |
+| `maxPairsPerFinding` | `0`                                | How many pairs ONE entity may contribute to the overview page (`0` = no limit). It bounds the PAGE, never the run: what the cap drops is counted and stated in the page's notices (`N pairs not shown: maxPairsPerFinding = 200`)            |
 
 ## CLI
 
@@ -293,11 +294,22 @@ heap. The order is the same for the three `md-code` uniqueness tools:
   heap Node was given, if no budget is configured) after every parsed file. Above 80 % it
   flushes what it has pending, drops the program, and prints one line. The line is the
   event, not a postscript written on the way to the crash.
-- **The page is written piece by piece.** The overview shell hands the document over as
-  parts (`renderHtmlParts`): the head, then one escaped piece per record, then the prebuilt
-  bundle and the tail, each written straight to the descriptor. The largest string alive
-  while the page is written is one record, not one report — the same bytes as before, one
-  copy fewer.
+- **The scored pairs live on disk, not in the rule.** The rule spools every match it
+  scores as one JSON line (`match-spool.ts`) into a per-run directory under `os.tmpdir()`
+  and keeps only the keys it has already spooled and the page's counters. A run that finds
+  100 000 pairs holds 100 000 short keys, not 100 000 pairs. The spool is a sidecar
+  because the rule must not write the shared file index: a lint may run several rule
+  processes at once, and the index has its own writer. The directory is removed with the
+  last write of the run.
+- **The page is written piece by piece, and READ piece by piece.** The overview shell
+  hands the document over as parts (`renderHtmlParts`): the head, then one escaped piece
+  per record, then the prebuilt bundle and the tail, each written straight to the
+  descriptor. `findings` and `pairs` in the payload are array-LIKES whose `at(i)` reads
+  that record back from the spool (`report/user-report/data/stream.ts`), so the largest
+  string alive while a page of any size is written is one record — the same bytes as
+  before, one copy fewer. What cannot be streamed is what a page needs in full: the
+  entity table every pair is explained against, and the group/folder trees, which hold
+  ids, not code.
 
 Nothing here changes what a run finds: the index is a cache, so a warm run and a cold one
 produce the same entities, the same pairs, and the same findings, and the tests hold the

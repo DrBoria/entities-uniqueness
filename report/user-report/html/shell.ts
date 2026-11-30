@@ -16,14 +16,28 @@ const escapeForScript = (text) => String(text).replace(/<\/script/gi, "<\\/scrip
 // never one string. The bytes are the SAME bytes `renderHtml` produces: same keys in
 // the same order, no spaces, `undefined` members skipped exactly as JSON.stringify
 // skips them — which is what the parity test in this package holds us to.
+//
+// AN ARRAY IS NOT REQUIRED, A LIST IS: a member that answers `length` and `at(i)` is
+// walked the same way (data/stream, `lazyList`), which is how a page whose records live
+// on disk is serialized without ever holding the array of them.
+const isList = (value) =>
+	Array.isArray(value) ||
+	(value !== null &&
+		typeof value === "object" &&
+		typeof (value as { length?: unknown }).length === "number" &&
+		typeof (value as { at?: unknown }).at === "function");
+
 function* jsonChunks(value) {
-	if (Array.isArray(value)) {
+	if (isList(value)) {
 		yield "[";
-		for (let i = 0; i < value.length; i += 1) {
+		const list = Array.isArray(value) ? null : (value as { length: number; at: (i: number) => unknown });
+		const length = Array.isArray(value) ? value.length : list.length;
+		for (let i = 0; i < length; i += 1) {
 			if (i > 0) yield ",";
+			const item = list ? list.at(i) : value[i];
 			// An element JSON cannot express is `null` inside an array, exactly as
 			// `JSON.stringify` writes it.
-			yield* jsonChunks(value[i] === undefined ? null : value[i]);
+			yield* jsonChunks(item === undefined ? null : item);
 		}
 		yield "]";
 

@@ -276,6 +276,10 @@ const createRule = (severityTarget) => {
 						// The heap this tool plans for, in MB (default 512): it decides WHEN a run
 						// flushes to the index and says so on stderr, never what it finds.
 						memoryBudget: { type: "number" },
+						// How many pairs one entity may contribute to the overview page (0 = no
+						// limit). The page is written as it is read, so this bounds its size, not
+						// the run's: what is dropped is counted and stated in the page's notices.
+						maxPairsPerFinding: { type: "number" },
 						thresholds: { type: "object" },
 						include: { type: "array" },
 						exclude: { type: "array" },
@@ -333,7 +337,7 @@ const createRule = (severityTarget) => {
 
 			// The page this run asked for, or null — the plain `pnpm lint` case,
 			// where nothing about the report layer is even loaded.
-			const overview = overviewFor({ root, overviewPath: options.overviewPath });
+			const overview = overviewFor({ ...options, root, overviewPath: options.overviewPath });
 
 			// A COLD INDEX IS NOBODY'S SYNCHRONOUS PROBLEM. The shared index is the only
 			// reason this rule is fast, and building it belongs to `pnpm index:warm`, not

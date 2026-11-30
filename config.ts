@@ -113,6 +113,7 @@ const KNOWN_OPTIONS = [
 	"include",
 	"indexPath",
 	"knownDuplicates",
+	"maxPairsPerFinding",
 	"memoryBudget",
 	"overviewPath",
 	"requireExported",
@@ -160,6 +161,16 @@ const checkOptions = (o: Record<string, unknown>) => {
 		if (typeof o.memoryBudget !== "number" || !Number.isFinite(o.memoryBudget) || o.memoryBudget <= 0) {
 			throw new Error(
 				`[entities-uniqueness] memoryBudget must be a positive number of megabytes (got ${JSON.stringify(o.memoryBudget)}).`,
+			);
+		}
+	}
+	// How many pairs ONE entity may contribute to the overview page. 0 (and unset) means
+	// no limit; anything else bounds a page that would otherwise hold thousands of diffs
+	// of one shape. It changes what the page SHOWS, never what the rule reports.
+	if (o.maxPairsPerFinding !== undefined && o.maxPairsPerFinding !== null) {
+		if (typeof o.maxPairsPerFinding !== "number" || !Number.isInteger(o.maxPairsPerFinding) || o.maxPairsPerFinding < 0) {
+			throw new Error(
+				`[entities-uniqueness] maxPairsPerFinding must be a non-negative whole number of pairs (got ${JSON.stringify(o.maxPairsPerFinding)}).`,
 			);
 		}
 	}
@@ -215,6 +226,8 @@ const normalizeOptions = (opts, anchorFile = null) => {
 		// MB the run may spend before it settles what it holds
 		// (utils/node/memory). Unset means the heap Node was given.
 		memoryBudget: typeof o.memoryBudget === "number" ? o.memoryBudget : DEFAULT_MEMORY_BUDGET,
+		// Pairs the overview page keeps per entity; 0 is "no limit".
+		maxPairsPerFinding: typeof o.maxPairsPerFinding === "number" ? o.maxPairsPerFinding : 0,
 	};
 };
 
