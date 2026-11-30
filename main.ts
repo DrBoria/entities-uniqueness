@@ -797,9 +797,14 @@ const main = async (argv) => {
 	// is compacted on the way out, because a warm run has just rewritten stale records
 	// and the lines they replace are dead weight for every reader.
 	if (args.indexOnly) {
-		const warmPath = config.files?.length ? null : writeCatalog(config, result);
+		// THE CATALOG IS WRITTEN ONLY WHEN ASKED FOR (`--out`): a warm run
+		// (`pnpm index:warm`) names the file it wants, and a bare `--index-only` must
+		// leave nothing behind but the index. `--files` is a partial scan and must
+		// never clobber a folder-wide catalog with one file's worth.
+		const askedForCatalog = Boolean(config.out) && !config.files?.length;
+		const warmPath = askedForCatalog ? writeCatalog(config, result) : null;
 		console.error(
-			`[entities-uniqueness] index-only: wrote ${warmPath ? path.relative(process.cwd(), warmPath) : "(no catalog: --files run)"} (${result.entityCount} entit${result.entityCount === 1 ? "y" : "ies"}, ${result.files} file(s) scanned)`,
+			`[entities-uniqueness] index-only: wrote ${warmPath ? path.relative(process.cwd(), warmPath) : "(index only: no catalog written)"} (${result.entityCount} entit${result.entityCount === 1 ? "y" : "ies"}, ${result.files} file(s) scanned)`,
 		);
 		const compacted = compactIndex({ root: config.root, option: config.index });
 		if (compacted && compacted.warning) console.error(`[entities-uniqueness] ${compacted.warning}`);

@@ -88,8 +88,65 @@ const catalogTarget = (root: string, target: string): string => {
 	return raw;
 };
 
+// An option this rule does not know is a configuration mistake, not a
+// default: silently ignoring it is how a repository ends up with a report whose
+// lanes weigh nothing while the comparator decided on its own defaults.
+const KNOWN_OPTIONS = [
+	"cache",
+	"catalog",
+	"catalogPath",
+	"exclude",
+	"exportPath",
+	"exts",
+	"ignoreDirs",
+	"ignoredMembers",
+	"ignoredProperties",
+	"include",
+	"indexPath",
+	"knownDuplicates",
+	"overviewPath",
+	"requireExported",
+	"root",
+	"rootMarkers",
+	"roots",
+	"thresholds",
+	"tsconfig",
+	"tuning",
+	"warmIndex",
+	"weights",
+];
+const LANES = ["properties", "methods", "signature", "values", "name", "inheritance"];
+
+const checkOptions = (o: Record<string, unknown>) => {
+	const unknown = Object.keys(o).filter((key) => !KNOWN_OPTIONS.includes(key));
+	if (unknown.length > 0) {
+		throw new Error(
+			`[entities-uniqueness] unknown option(s): ${unknown.join(", ")}.\n` +
+				`Known options:\n${KNOWN_OPTIONS.join(", ")}`,
+		);
+	}
+	if (o.weights && typeof o.weights === "object") {
+		const weights = o.weights as Record<string, unknown>;
+		const bad = Object.keys(weights).filter((key) => !LANES.includes(key));
+		if (bad.length > 0) {
+			throw new Error(
+				`[entities-uniqueness] unknown weights key(s): ${bad.join(", ")}.\n` +
+					`A weight is the say of one lane in the match. Available weights keys:\n${LANES.join(", ")}`,
+			);
+		}
+		for (const [lane, value] of Object.entries(weights)) {
+			if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+				throw new Error(
+					`[entities-uniqueness] weights.${lane} must be a number from 0 to 1 (got ${JSON.stringify(value)}).`,
+				);
+			}
+		}
+	}
+};
+
 const normalizeOptions = (opts, anchorFile = null) => {
 	const o = opts && typeof opts === "object" ? opts : {};
+	checkOptions(o);
 	const rootMarkers = o.rootMarkers || DEFAULT_ROOT_MARKERS;
 	const anchor = anchorFile ? findRepoRoot(path.dirname(path.resolve(anchorFile)), rootMarkers) : null;
 	// A consumer project need not be a git checkout: the marker walk can find

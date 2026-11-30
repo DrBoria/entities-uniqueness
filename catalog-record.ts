@@ -41,4 +41,17 @@ const buildCatalogEnvelope = ({ root, weights, thresholds, files, entities }) =>
 	entities: entities.map(serializeEntity),
 });
 
-export { serializeEntity, buildCatalogEnvelope };
+// One side of a match as the CLI catalog and the ESLint rule both state it:
+// the identity plus the RANGE. The page reads the range to show both sides;
+// a side without `endLine` is one line of code, and a one-line side has
+// nothing to compare — the pair reads as a match of nothing.
+const matchSide = (e) => ({
+	name: e.name,
+	sourceFile: e.sourceFile,
+	line: e.line,
+	endLine: e.endLine,
+	kind: e.kind,
+	framework: e.framework,
+});
+
+export { serializeEntity, buildCatalogEnvelope, matchSide };

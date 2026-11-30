@@ -152,6 +152,10 @@ once per matched partner, and the report and catalog carry the full picture — 
 The rule option object is validated against the schema in `index.ts` (`additionalProperties:
 false`). Every key below is accepted; unknown keys are a configuration error.
 
+Every entry point says so, not just the schema: `normalizeOptions` (the CLI and anything that
+loads the options itself) refuses an unknown option key (`[entities-uniqueness] unknown option(s): …`), a
+`weights` key that is not a lane (properties, methods, signature, values, name, inheritance), and a weight outside 0–1.
+
 | Option              | Default                             | Notes                                                                                                                                                                                                                                     |
 | ------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `root`              | nearest root marker (`.git`) above the linted file | Repo root. All relative paths resolve against it.                                                                                                                                                                          |
@@ -189,7 +193,7 @@ npx md-code-entities-uniqueness [flags]
 | `--out <file>`                    | path                        | `reports/entities-catalog.json`  | Catalog path                                                                    |
 | `--repo-root <dir>`               | path                        | auto-detected from the working directory | Repo root; must agree with the config root                              |
 | `--check`                         | —                           | —                                | Exit `1` when at least one `error`-tier pair is found                            |
-| `--index-only`                    | —                           | —                                | Write the catalog and this tool's index sections, then stop                      |
+| `--index-only`                    | —                           | —                                | Write this tool's index sections, then stop. The catalog is written only when `--out` is named — a bare warm run leaves nothing behind but the index, and `--files` never writes one |
 | `--report [file]`                 | path, optional value        | `reports/entities-similarity.md` | Markdown report of every pair                                                    |
 | `--overview [file]`               | path, optional value        | `reports/entities-overview.html` | Self-contained interactive HTML page                                             |
 | `--files a.ts:b.ts`               | colon-separated file list   | —                                | Only these files; a partial scan, so no catalog is written                       |

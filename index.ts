@@ -11,6 +11,7 @@ import { catalogGate, refreshCatalog, requestWarmFor } from "./self-registry";
 import { resolveTuning } from "./tuning";
 import { severityOfTier } from "./constants";
 import { overviewFor, recordFile, recordMatch } from "./overview";
+import { matchSide } from "./catalog-record";
 
 const DEFAULT_EXPORT = "reports/entities-catalog.json";
 
@@ -147,11 +148,25 @@ const computeLiveMatches = ({ context, options, root, relPath, catalog }) => {
 			.filter((m) => m.a.sourceFile === relPath || m.b.sourceFile === relPath)
 			.filter((m) => !isKnownDuplicate(m.a.sourceFile, m.b.sourceFile, options.knownDuplicates))
 			.map((m) => ({
-				a: { name: m.a.name, sourceFile: m.a.sourceFile, line: m.a.line, kind: m.a.kind, framework: m.a.framework },
-				b: { name: m.b.name, sourceFile: m.b.sourceFile, line: m.b.line, kind: m.b.kind, framework: m.b.framework },
+				a: matchSide(m.a),
+				b: matchSide(m.b),
 				confidence: m.decision.confidence,
 				tier: m.tier,
 				reason: m.reason,
+				// The page states WHY a pair scored: the per-signal scores, the resolved
+				// weights and each signal's share of the verdict live only here. Passing
+				// just the confidence left every pair's explanation empty (0% × 0.00).
+				decision: {
+					confidence: m.decision.confidence,
+					tier: m.decision.tier,
+					reason: m.decision.reason,
+					weights: m.decision.weights,
+					signals: m.decision.signals,
+					contributions: m.decision.contributions,
+					thresholds: m.decision.thresholds,
+					evidencing: m.decision.evidencing ?? [],
+					shared: m.decision.shared ?? [],
+				},
 			}));
 	} catch {
 		// Any in-process failure falls back to the on-disk catalog so the rule

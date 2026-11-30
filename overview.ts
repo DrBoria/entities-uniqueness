@@ -24,17 +24,34 @@ import { createRequire } from "node:module";
 // only when a page is actually written: a plain `pnpm lint` never pays for it.
 const lazyRequire = createRequire(__filename);
 
-type Entity = { name?: string; sourceFile?: string; line?: number; kind?: string };
+// A place in the source. `endLine` is what the page draws the pair's range from:
+// an entity is a block, not the one line its declaration starts on.
+type Entity = { name?: string; sourceFile?: string; line?: number; endLine?: number; kind?: string; framework?: string | null };
 
 // One matched pair. Entities compares SYMMETRICALLY (`a`/`b`, no canonical
 // side), and the rule keeps the pair's own numbers: the confidence the match
-// scored, the verdict tier and the reason sentence.
+// scored, the verdict tier and the reason sentence — plus the `decision` the
+// engine returned, which is the only place the per-signal scores, the resolved
+// weights and each signal's share of the verdict exist. Without it the page can
+// only print placeholders (0% × 0.00) for a pair that DID score.
+type Decision = {
+	confidence?: number | null;
+	tier?: string | null;
+	reason?: string | null;
+	weights?: Record<string, number>;
+	signals?: Record<string, unknown>;
+	contributions?: Record<string, number>;
+	thresholds?: Record<string, number>;
+	evidencing?: string[];
+	shared?: unknown[];
+};
 type Match = {
 	a: Entity;
 	b: Entity;
 	confidence?: number;
 	tier?: string;
 	reason?: string;
+	decision?: Decision;
 };
 
 type Bucket = {
@@ -60,12 +77,13 @@ const writeBucket = (bucket: Bucket): void => {
 	// The report layer collects from `comp` — the ONE payload shape the rule and
 	// the CLI share. `describeComp` turns each match into a finding, so every
 	// match is handed over with the `decision` the report reads its numbers from:
-	// the rule keeps the confidence, the tier and the reason, which is exactly
-	// what this page states per pair.
+	// the rule keeps the confidence, the tier and the reason, and the engine's own
+	// decision (scores, weights, contributions) travels with them, so the page
+	// states the numbers the pair actually scored.
 	const { collectOverviewData, writeOverview } = lazyRequire("./report/user-report");
 	const matches = [...bucket.matches.values()].map((match) => ({
 		...match,
-		decision: {
+		decision: match.decision ?? {
 			confidence: match.confidence ?? null,
 			tier: match.tier ?? null,
 			reason: match.reason ?? null,
