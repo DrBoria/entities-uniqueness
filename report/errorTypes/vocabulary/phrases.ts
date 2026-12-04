@@ -15,9 +15,8 @@ const PHRASES = {
 	// ── Verdicts ────────────────────────────────────────────────────────────
 	duplicate: "{left} repeats {right} — {confidence} confidence that these are the same shape.",
 	extract: "{left} and {right} share a large part of their shape — {confidence}. A shared type is worth extracting.",
-	similar: "{left} looks like {right}, but not closely enough to call it a copy — {confidence}.",
-	cluster:
-		"{count} entities describe the same shape across files. Nothing shared exists yet, so the fix is one shared type — weakest link {confidence}.",
+	// No separate template for a below-threshold pair: below the warn cut a pair
+	// is not a finding at all, and every legacy code renders the partial sentence.
 	inclusion: "{child} is contained in {parent} — {confidence}. The smaller shape can reuse the larger one.",
 	alias: "{left} is an alias of {right} — inheritance, not duplication. The shape is already shared.",
 
@@ -36,6 +35,16 @@ const PHRASES = {
 	valuesOnly: "Neither side has structural identity — the shared values ARE the verdict, graded directly.",
 	valuesDiffer: "The two hold different values, so a shared shape alone is not a duplicate.",
 	vetoFloor: "Confidence {confidence} is under the {threshold} floor for the tier.",
+
+	// ── The pair's semantic links, as one terminal line ─────────────────────
+	// `links  Methods: get 2↔2, has 3↔3 · Properties: label 5↔5` — the signals
+	// in the report's order, one `name aLine↔bLine` per resolved link.
+	linksLine: "links  {body}",
+	linksSignal: "{label}: {items}",
+	linksItem: "{name} {aLine}↔{bLine}",
+	linksSeparator: ", ",
+	linksGroupSeparator: " · ",
+	linksMissing: "—",
 
 	// ── The number itself ───────────────────────────────────────────────────
 	confidence: "confidence {confidence} ({signals})",

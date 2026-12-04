@@ -1,0 +1,26 @@
+{
+	"findings": [
+		{
+			"path": "TableCels/BrandCell.tsx",
+			"line": 6,
+			"code": "duplicate",
+			"topSign": "properties"
+		},
+		{
+			"path": "TableCels/NavigationCell.tsx",
+			"line": 5,
+			"code": "duplicate",
+			"topSign": "properties"
+		}
+	],
+	"groups": [
+		{
+			"members": [
+				"Table/index.tsx",
+				"TableCels/BrandCell.tsx",
+				"TableCels/NavigationCell.tsx",
+				"TableCels/TextCell.tsx"
+			]
+		}
+	]
+}

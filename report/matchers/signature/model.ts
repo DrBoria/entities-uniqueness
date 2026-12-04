@@ -6,47 +6,49 @@
 // part of a signature, so the entity names are the first row here (there is no
 // separate Name group). One row per corresponding method, `same` when the
 // canonical shape key matches.
+//
+// AN OVERLOAD IS ITS OWN ROW: two `get` declarations describe two signatures, so
+// each gets its own parameter/return ribbons — a shared first parameter never
+// stands for the second overload's parameter list.
 
-import { score, sigKey, shapesAgree, signatureFacts } from "@md-code/entities-uniqueness/matcher/signature";
-import { correspondMethods } from "@md-code/entities-uniqueness/matcher/method-pairs";
-import { score as nameScore, tokenize } from "@md-code/entities-uniqueness/matcher/name";
+import { nameScore, nameTokens, score, sigKey, shapesAgree, signatureFacts } from "@md-code/entities-uniqueness/matcher/signature";
+import { pairMembers } from "@md-code/entities-uniqueness/matcher/methods";
+import { alignMembers, byMemberName, memberKey } from "@md-code/entities-uniqueness/report/matchers/members";
 import { ignoredOf } from "@md-code/entities-uniqueness/report/matchers/effective";
-
-const byName = (methods, ignored: Set<string>) => {
-	const map = new Map();
-	for (const m of methods ?? []) if (m && m.name && !ignored.has(m.name)) map.set(m.name, m);
-
-	return map;
-};
 
 const build = (left, right, opts = {}) => {
 	if (!left || !right) return null;
 	// Only the effective methods are compared: an ignored member never gets a
 	// signature row (and so never a ribbon / red mark).
 	const ignored = ignoredOf(opts);
-	const A = byName(left.methods, ignored);
-	const B = byName(right.methods, ignored);
-	const { pairs } = correspondMethods(new Set(A.keys()), new Set(B.keys()));
-	const rows = pairs.map((p) => {
-		const a = A.get(p.left);
-		const b = B.get(p.right);
+	const keep = (m) => !ignored.has(m.name);
+	const A = byMemberName(left.methods, keep);
+	const B = byMemberName(right.methods, keep);
+	const pairs = pairMembers(new Set(A.keys()), new Set(B.keys()));
+	const rows = [];
+	for (const member of alignMembers(A, B, pairs)) {
+		const a = member.left;
+		const b = member.right;
+		// A surplus overload has no counterpart to compare with: the Methods tab
+		// shows it as a one-sided member, the signature has nothing to say.
+		if (a === null || b === null) continue;
 		const ka = sigKey(a);
 		const kb = sigKey(b);
 		// The matcher's OWN per-position verdicts — the report places ribbons for
 		// exactly these facts instead of re-comparing types itself.
 		const facts = signatureFacts(a, b);
-
-		return {
-			name: p.left,
+		rows.push({
+			name: member.name,
+			key: member.key,
 			left: {
-				key: ka,
+				key: memberKey(member.name, a),
 				params: a.params ?? [],
 				paramTypes: a.paramTypes ?? [],
 				returnType: a.returnType ?? "",
 				...(a.line ? { line: a.line } : {}),
 			},
 			right: {
-				key: kb,
+				key: memberKey(member.renamed ?? member.name, b),
 				params: b.params ?? [],
 				paramTypes: b.paramTypes ?? [],
 				returnType: b.returnType ?? "",
@@ -56,16 +58,16 @@ const build = (left, right, opts = {}) => {
 			paramFacts: facts.params,
 			returnSame: facts.returnType.same,
 			same: shapesAgree(a, b),
-			sim: p.sim,
-			...(p.exact ? {} : { renamed: p.right }),
-		};
-	});
+			sim: member.sim,
+			...(member.renamed === undefined ? {} : { renamed: member.renamed }),
+		});
+	}
 	const signal = score(left, right, opts);
 
 	// The entity-name comparison (tokens + edit distance) lives inside Signature.
 	const name = nameScore(left, right, opts);
-	const aTokens = tokenize(left.name ?? "");
-	const bTokens = tokenize(right.name ?? "");
+	const aTokens = nameTokens(left.name ?? "");
+	const bTokens = nameTokens(right.name ?? "");
 	const bSet = new Set(bTokens);
 	const nameModel = {
 		left: { name: left.name ?? "", tokens: aTokens },

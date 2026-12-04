@@ -1,0 +1,42 @@
+{
+	"findings": [
+		{
+			"path": "Badge/index.tsx",
+			"line": 8,
+			"code": "duplicate",
+			"topSign": "properties"
+		},
+		{
+			"path": "StatusLabel/index.tsx",
+			"line": 23,
+			"code": "duplicate",
+			"topSign": "properties"
+		},
+		{
+			"path": "CodeView/highlight.ts",
+			"line": 18,
+			"code": "duplicate",
+			"topSign": "name"
+		},
+		{
+			"path": "CodeView/tokenizer.ts",
+			"line": 23,
+			"code": "duplicate",
+			"topSign": "name"
+		}
+	],
+	"groups": [
+		{
+			"members": [
+				"Badge/index.tsx",
+				"StatusLabel/index.tsx"
+			]
+		},
+		{
+			"members": [
+				"CodeView/highlight.ts",
+				"CodeView/tokenizer.ts"
+			]
+		}
+	]
+}

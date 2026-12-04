@@ -1,6 +1,6 @@
 "use strict";
 
-import { KIND, KIND_LIST } from "@md-code/entities-uniqueness/constants";
+import { PAGE_KIND_LIST } from "@md-code/entities-uniqueness/constants";
 
 // The report BY FOLDER.
 //
@@ -14,7 +14,7 @@ import { KIND, KIND_LIST } from "@md-code/entities-uniqueness/constants";
 // answer, not the problem) — and a finding that sits in a utils folder counts
 // for that folder like any other.
 
-const emptyCounts = () => Object.fromEntries([...KIND_LIST.map((k) => [k, 0]), ["total", 0]]);
+const emptyCounts = () => Object.fromEntries([...PAGE_KIND_LIST.map((k) => [k, 0]), ["total", 0]]);
 
 const dirOf = (relPath) => {
 	const clean = String(relPath ?? "").replace(/\\/g, "/");
@@ -96,4 +96,4 @@ const buildFolders = (findings) => {
 	return pruned ?? { ...root, children: [] };
 };
 
-export { buildFolders, dirOf, KIND_LIST };
+export { buildFolders, dirOf };

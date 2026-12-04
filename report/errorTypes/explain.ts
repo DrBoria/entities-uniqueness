@@ -15,7 +15,7 @@ import { SIGNALS } from "./vocabulary/labels";
 import { PHRASES, fill } from "./vocabulary/phrases";
 import { num, pct, showValue } from "./vocabulary/format";
 import { labelOfEvidence } from "./vocabulary/evidence";
-import { KIND, TIER, TONE } from "@md-code/entities-uniqueness/constants";
+import { TONE } from "@md-code/entities-uniqueness/constants";
 
 const chips = (evidence) =>
 	Object.entries(evidence ?? {})
@@ -108,14 +108,9 @@ const explain = (decision, members = null) => {
 		});
 	}
 
-	const verdict =
-		decision.tier === TIER.Error
-			? KIND.Duplicate
-			: decision.tier === TIER.Extract
-				? KIND.Extract
-				: decision.tier === TIER.Warn
-					? KIND.Similar
-					: "none";
+	// The verdict IS the kind the decision made: geometry says duplicate or
+	// partial, the thresholds say how loud — never the other way round.
+	const verdict = decision.kind ?? "none";
 
 	return {
 		confidence: decision.confidence ?? 0,

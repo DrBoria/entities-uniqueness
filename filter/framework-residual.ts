@@ -8,14 +8,14 @@
 // a 2-property zod schema paired with another 2-property zod schema is dropped
 // while a 10-property pair is kept.
 
-import { DEFAULT_TUNING } from "@md-code/entities-uniqueness/tuning";
+import { DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
 
 const meat = (e) => (e.properties?.length || 0) + (e.methods?.length || 0);
 
 // Factory: bind the tuning (threshold) at config time so the filter registry
 // shape { name, test(match) } stays unchanged.
 const makeTest = (tuning) => {
-	const minMeat = tuning?.frameworkResidualMinMeat ?? DEFAULT_TUNING.filters.frameworkResidualMinMeat;
+	const minMeat = tuning?.frameworkResidualMinMeat ?? DEFAULTS.tuning.filters.frameworkResidualMinMeat;
 
 	return (match) => {
 		const a = match.a;

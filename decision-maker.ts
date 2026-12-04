@@ -20,22 +20,24 @@
 //
 // `reason` always lists every signal's contribution so a score is explainable.
 
-import { DEFAULT_TUNING } from "./tuning";
-import { score as propertyScore, sharedTypeNames } from "./matcher/properties";
-import { typesAgree } from "./matcher/type-key";
+import { GEOMETRY_SIGNALS, IDENTITY_SIGNALS, KIND, SIGNAL, TIER } from "./constants";
+import { DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
+import { sameSymbol } from "@md-code/entities-uniqueness/filter/same-symbol";
+import { combine, matchSignals } from "./matcher/index";
+import { memberNames, shapeScore, typeFacts, typesAgree } from "./matcher/methods";
 
-const DEFAULT_WEIGHTS = DEFAULT_TUNING.weights;
-const DEFAULT_THRESHOLDS = DEFAULT_TUNING.thresholds;
+const DEFAULT_WEIGHTS = DEFAULTS.weights;
+const DEFAULT_THRESHOLDS = DEFAULTS.thresholds;
 
 // The identity signals (structure of the entity) share a fixed budget of
 // `1 - name_weight` and are re-normalized over whichever of them carry evidence
 // for a given pair. `name` is a separate, always-on bonus (names always exist)
 // that is never re-normalized upward, so a weak name match cannot dominate a pair
-// whose real signal is its structure.
-const IDENTITY_KEYS = ["properties", "methods", "signature", "values", "inheritance"];
+// whose real signal is its structure. Both lists live in constants.ts.
+const IDENTITY_KEYS = IDENTITY_SIGNALS;
 // When values carry evidence they are the whole structural verdict: a renamed
 // copy is judged by its values, not diluted by name-only shape overlap.
-const NAME_KEY = "name";
+const NAME_KEY = SIGNAL.Name;
 
 const round = (n) => Math.round(n * 1000) / 1000;
 
@@ -58,7 +60,6 @@ const resolveThresholds = (override) => {
 
 	return {
 		error: o.error ?? DEFAULT_THRESHOLDS.error,
-		extract: o.extract ?? DEFAULT_THRESHOLDS.extract,
 		warn: o.warn ?? DEFAULT_THRESHOLDS.warn,
 	};
 };
@@ -94,10 +95,29 @@ const isStoreModelCopy = (a, b) => {
 	// A tiny type sharing a couple of generic field names (id, name, ...) with a
 	// store is not a copy of it — require a real shape to compare.
 	if ((type.properties || []).length < 3) return null;
-	const s = propertyScore(type, store, {});
+	const s = shapeScore(type, store, {});
 	if (s.evidence.overlap >= 0.6 && s.evidence.typeAgreement >= 0.75) return s;
 
 	return null;
+};
+
+// An object LITERAL and a TYPE that declare exactly the same fields are one
+// thing spelled twice: `const ABC = { a: 1, b: 2 }` stands for
+// `type BCA = { a: number; b: number }`. The names differ by construction, so
+// only the fields can say it.
+const isLiteralOfType = (a, b) => {
+	const literal = a.kind === "object" && !a.storeModel ? a : b.kind === "object" && !b.storeModel ? b : null;
+	const type = a.kind === "type" ? a : b.kind === "type" ? b : null;
+	if (!literal || !type) return null;
+	const s = shapeScore(literal, type, {});
+	if (s.evidence.aCount < 2 || s.evidence.aCount !== s.evidence.bCount) return null;
+	if (s.evidence.overlap < 1 || s.evidence.typeAgreement < 1) return null;
+
+	return {
+		confidence: 0.9,
+		kind: KIND.Duplicate,
+		reason: `literal shape: ${literal.name} declares exactly the fields of ${type.name}`,
+	};
 };
 
 // Two entities of the same kind with the exact same data shape (every property
@@ -122,9 +142,8 @@ const isIdenticalShape = (a, b, signals) => {
 	if (typeof nameScore !== "number" || nameScore < 0.6) return null;
 
 	return {
-		isError: true,
-		tier: "error",
 		confidence: 0.92,
+		kind: KIND.Duplicate,
 		reason: `identical shape: ${a.name} and ${b.name} have the same properties and types`,
 	};
 };
@@ -143,51 +162,109 @@ const sameValueSet = (a, b) => {
 	if (!A.every((v) => setB.has(v))) return null;
 
 	return {
-		isError: true,
-		tier: "error",
 		confidence: 0.95,
+		kind: KIND.Duplicate,
 		reason: `same value set: ${a.name} and ${b.name} stand for the same ${A.length} value(s)`,
 	};
 };
 
-const decide = (a, b, { signals, weights: rawWeights, thresholds: rawThresholds }: any = {}) => {
+// ── Geometry: what the pair IS ──────────────────────────────────────────────
+// A KIND is a fact about the two member sets, never a confidence band:
+//   duplicate — every member of A is in B AND every member of B is in A (equal
+//               sets on at least one compared side),
+//   partial   — one side's set is entirely contained in the other's while the
+//               sizes differ (100% of the smaller shape is repeated).
+// Confidence and the user's thresholds only decide HOW LOUD the finding is.
+const setOf = (members) => new Set(members.map((member) => String(member ?? "")));
+
+const containedIn = (big, small) => [...small].every((member) => big.has(member));
+
+const memberSetsOf = (entity, ignored) => {
+	const keep = (name) => !ignored.includes(String(name ?? ""));
+
+	return {
+		properties: setOf(
+			(entity.properties ?? [])
+				.filter((property) => keep(property.name))
+				.map((property) => `${property.name}:${property.type ?? ""}`),
+		),
+		methods: setOf((entity.methods ?? []).filter((method) => keep(method.name)).map((method) => method.name)),
+		values: setOf((entity.values ?? []).map((value) => JSON.stringify(value))),
+		heritage: setOf([...(entity.extends ?? []), ...(entity.implements ?? [])].map((base) => base?.name ?? base)),
+	};
+};
+
+/** The sides that are equal, the sides that are a strict subset, nothing else. */
+const geometryOf = (a, b, ignored = []) => {
+	const left = memberSetsOf(a, ignored);
+	const right = memberSetsOf(b, ignored);
+	const equal = [];
+	const subsets = [];
+	for (const key of GEOMETRY_SIGNALS) {
+		const one = left[key];
+		const other = right[key];
+		if (one.size === 0 || other.size === 0) continue;
+		if (one.size === other.size && containedIn(one, other)) {
+			equal.push(key);
+			continue;
+		}
+		if (containedIn(one, other) || containedIn(other, one)) subsets.push(key);
+	}
+
+	return { equal, subsets, duplicate: equal.length > 0 };
+};
+
+const decide = (a, b, input?) => {
+	const { signals, weights: rawWeights, thresholds: rawThresholds } = input || {};
 	const weights = resolveWeights(rawWeights);
 	const thresholds = resolveThresholds(rawThresholds);
-	const sig = signals || {};
+	const sig = (signals && signals.evidence) || signals || {};
 	const zero = { properties: 0, methods: 0, signature: 0, values: 0, name: 0, inheritance: 0 };
+	const geometry = geometryOf(a, b, input?.ignored ?? []);
+
+	// Seriousness is the user's two thresholds and nothing else — a duplicate can
+	// be a warning, a partial can be an error, and below the warn cut the pair is
+	// not a finding at all.
+	const tierOf = (confidence) =>
+		confidence >= thresholds.error ? TIER.Error : confidence >= thresholds.warn ? TIER.Warn : null;
+
+	const verdict = (facts, extra?) => ({
+		isError: (facts.tier ?? tierOf(facts.confidence)) === TIER.Error,
+		confidence: facts.confidence,
+		kind: facts.kind,
+		geometry,
+		tier: facts.tier ?? tierOf(facts.confidence),
+		reason: facts.reason,
+		signals: sig,
+		contributions: extra?.contributions ?? { ...zero },
+		thresholds,
+		weights,
+		evidencing: extra?.evidencing ?? [],
+	});
 
 	// An alias is reuse, not duplication: `type X = Y` stands for Y itself. The
 	// verdict is `alias` (shown under Inheritance), never a duplicate.
 	const alias = aliasPair(a, b);
-	if (alias) {
-		return {
-			isError: false,
-			confidence: 0.9,
-			tier: "alias",
-			reason: `alias: ${alias.alias.name} is an alias of ${alias.target.name} — inheritance, not duplication`,
-			signals: sig,
-			contributions: { ...zero, inheritance: sig.inheritance?.score ?? 1 },
-			thresholds,
-			weights,
-			evidencing: ["inheritance"],
-		};
-	}
+	if (alias)
+		return verdict(
+			{
+				confidence: 0.9,
+				kind: KIND.Alias,
+				tier: "alias",
+				reason: `alias: ${alias.alias.name} is an alias of ${alias.target.name} — inheritance, not duplication`,
+			},
+			{ contributions: { ...zero, inheritance: sig.inheritance?.score ?? 1 }, evidencing: ["inheritance"] },
+		);
 
 	// A closed set of values is the same whoever spells it: an enum, a literal
-	// union, or the two together.
+	// union, or the two together. Equal sets ARE a full duplicate.
 	const sameValues = sameValueSet(a, b);
 	if (sameValues)
-		return {
-			...sameValues,
-			signals: sig,
-			contributions: { ...zero, values: 1 },
-			thresholds,
-			weights,
-			evidencing: ["values"],
-		};
+		return verdict(sameValues, { contributions: { ...zero, values: 1 }, evidencing: ["values"] });
 
 	// Fast paths: structural facts that make a pair a duplicate no matter what
-	// the weighted signal blend says.
+	// the weighted signal blend says. They set the KIND and the number; the
+	// thresholds still decide the tier.
 	const storeCopy = isStoreModelCopy(a, b);
 	if (storeCopy) {
 		const type = a.kind === "type" ? a : b;
@@ -196,17 +273,15 @@ const decide = (a, b, { signals, weights: rawWeights, thresholds: rawThresholds 
 			0.95,
 			round(0.5 * storeCopy.evidence.overlap + 0.5 * storeCopy.evidence.typeAgreement + 0.45),
 		);
-		return {
-			isError: true,
-			confidence: conf,
-			tier: "error",
-			reason: `store-model copy: ${type.name} duplicates the shape of store model ${store.name} (overlap ${storeCopy.evidence.overlap.toFixed(2)}, typeAgreement ${storeCopy.evidence.typeAgreement.toFixed(2)})`,
-			signals: sig,
-			contributions: { ...zero, properties: storeCopy.score },
-			thresholds,
-			weights,
-			evidencing: ["properties", NAME_KEY],
-		};
+
+		return verdict(
+			{
+				confidence: conf,
+				kind: KIND.Duplicate,
+				reason: `store-model copy: ${type.name} duplicates the shape of store model ${store.name} (overlap ${storeCopy.evidence.overlap.toFixed(2)}, typeAgreement ${storeCopy.evidence.typeAgreement.toFixed(2)})`,
+			},
+			{ contributions: { ...zero, properties: storeCopy.score }, evidencing: ["properties", NAME_KEY] },
+		);
 	}
 
 	// A full value-tree match under different names is a renamed copy: the values
@@ -214,25 +289,21 @@ const decide = (a, b, { signals, weights: rawWeights, thresholds: rawThresholds 
 	const valuesEvidence =
 		sig.values && sig.values.hasEvidence !== false && sig.values.evidence ? sig.values.evidence : null;
 	const valuesIdentical = valuesEvidence && valuesEvidence.identical;
-	if (valuesIdentical) {
-		return {
-			isError: true,
-			confidence: 0.93,
-			tier: "error",
-			reason: `renamed copy: ${a.name} and ${b.name} hold identical values under different names`,
-			signals: sig,
-			contributions: { ...zero, values: 1 },
-			thresholds,
-			weights,
-			evidencing: ["values"],
-		};
-	}
+	if (valuesIdentical)
+		return verdict(
+			{
+				confidence: 0.93,
+				kind: KIND.Duplicate,
+				reason: `renamed copy: ${a.name} and ${b.name} hold identical values under different names`,
+			},
+			{ contributions: { ...zero, values: 1 }, evidencing: ["values"] },
+		);
 
-	// When the two entities carry comparable values that DIFFER, a shape-only
-	// match is not a duplicate: same field names/types with different contents is
-	// two configs that share a shape, not a copy. The values veto the identical-
-	// shape fast path; the weighted blend below still reports partial similarity.
-	const valuesDiffer = valuesEvidence && !valuesEvidence.identical;
+	// When the two entities carry comparable values that DIFFER, a shape match is
+	// not a duplicate: same field names/types with different contents is two
+	// configs sharing a shape — a PARTIAL. The kind is geometry, so the values
+	// veto the duplicate word, never the seriousness.
+	const valuesDiffer = Boolean(valuesEvidence) && !valuesEvidence.identical;
 
 	// A VALUES-ONLY pair: both entities are value carriers (config objects, enums,
 	// literal unions) with no structural identity signal of their own — no shared
@@ -247,89 +318,47 @@ const decide = (a, b, { signals, weights: rawWeights, thresholds: rawThresholds 
 	);
 	if (valuesEvidence && !structuralEvidence) {
 		const vScore = sig.values.score ?? 0;
-		let vTier = null;
-		if (vScore >= thresholds.error) vTier = "error";
-		else if (vScore >= thresholds.extract) vTier = "extract";
-		else if (vScore >= thresholds.warn) vTier = "warn";
-		if (vTier) {
-			return {
-				isError: vTier === "error",
+		const vKind = valuesEvidence.identical ? KIND.Duplicate : KIND.Partial;
+
+		return verdict(
+			{
 				confidence: round(vScore),
-				tier: vTier,
+				kind: vKind,
 				reason: `values-only pair: ${a.name} and ${b.name} share ${vScore.toFixed(2)} of their values (no structural identity)`,
-				signals: sig,
-				contributions: { ...zero, values: vScore },
-				thresholds,
-				weights,
-				evidencing: ["values"],
-			};
-		}
+			},
+			{ contributions: { ...zero, values: vScore }, evidencing: ["values"] },
+		);
 	}
 
-	const identical = valuesDiffer ? null : isIdenticalShape(a, b, sig);
-	if (identical) {
-		return {
-			isError: true,
-			confidence: identical.confidence,
-			tier: identical.tier,
-			reason: identical.reason,
-			signals: sig,
+	const identical = valuesDiffer ? null : isLiteralOfType(a, b) || isIdenticalShape(a, b, sig);
+	if (identical)
+		return verdict(identical, {
 			contributions: { ...zero, properties: sig.properties.score },
-			thresholds,
-			weights,
 			evidencing: ["properties"],
-		};
-	}
+		});
 
 	// The identity budget is the full weight the identity signals carry by default;
-	// it is re-distributed over whichever of them have evidence for this pair.
-	// `values` participates only when it has evidence; its default weight is 0, so
-	// a partial value match informs the explanation without moving the verdict —
-	// a FULL value match is the renamed-copy fast path above.
-	const identityBudget = IDENTITY_KEYS.reduce((sum, k) => sum + weights[k], 0);
-	const evidencing = IDENTITY_KEYS.filter((k) => hasEvidence(sig[k]));
-	const evidencingWeight = evidencing.reduce((sum, k) => sum + weights[k], 0);
-
-	const contributions = {};
-	for (const k of IDENTITY_KEYS) {
-		if (!hasEvidence(sig[k]) || evidencingWeight === 0) {
-			contributions[k] = 0;
-			continue;
-		}
-		contributions[k] = (sig[k].score ?? 0) * (weights[k] / evidencingWeight) * identityBudget;
-	}
-	// `name` is always present and always contributes its fixed weight.
-	contributions[NAME_KEY] = (sig[NAME_KEY]?.score ?? 0) * weights[NAME_KEY];
-
-	const confidence = round(Object.values(contributions).reduce((sum: number, v: any) => sum + v, 0));
-
-	let tier = null;
-	if (confidence >= thresholds.error) tier = "error";
-	else if (confidence >= thresholds.extract) tier = "extract";
-	else if (confidence >= thresholds.warn) tier = "warn";
-
-	// Comparable values that DIFFER veto a duplicate: same field names/types with
-	// different contents is two entities that share a shape, not a copy. The pair
-	// may still be an extraction candidate / similar, but never a duplicate.
-	if (valuesDiffer && tier === "error") tier = "extract";
-
+	// `combine` re-distributes it over whichever of them have evidence for this
+	// pair and adds the always-on `name` share on top (see matcher/index.ts).
+	const blended = combine(sig, weights);
+	const confidence = blended.score;
+	const kind = geometry.duplicate && !valuesDiffer ? KIND.Duplicate : KIND.Partial;
+	const shape = geometry.equal.length
+		? `equal ${geometry.equal.join(", ")}`
+		: geometry.subsets.length
+			? `contained ${geometry.subsets.join(", ")}`
+			: "no equal set";
 	const reason =
 		`confidence ${confidence.toFixed(2)} ` +
 		`(properties ${(sig.properties?.score ?? 0).toFixed(2)}, methods ${(sig.methods?.score ?? 0).toFixed(2)}, ` +
 		`signature ${(sig.signature?.score ?? 0).toFixed(2)}, values ${(sig.values?.score ?? 0).toFixed(2)}, name ${(sig.name?.score ?? 0).toFixed(2)}, inheritance ${(sig.inheritance?.score ?? 0).toFixed(2)})` +
-		(evidencing.length < IDENTITY_KEYS.length ? ` [evidence: ${[...evidencing, NAME_KEY].join(", ")}]` : "");
+		` [${kind}: ${shape}]` +
+		(blended.evidencing.length < IDENTITY_KEYS.length ? ` [evidence: ${[...blended.evidencing, NAME_KEY].join(", ")}]` : "");
 
-	return {
-		isError: tier === "error",
-		confidence,
-		tier,
-		reason,
-		signals: sig,
-		contributions,
-		thresholds,
-		weights,
-		evidencing: [...evidencing, NAME_KEY],
-	};
+	return verdict({ confidence, kind, reason }, {
+		contributions: blended.contributions,
+		evidencing: [...blended.evidencing, NAME_KEY],
+	});
 };
 
 // Decide ONCE over a list of raw candidates. Each candidate is turned into a
@@ -345,11 +374,16 @@ const decide = (a, b, { signals, weights: rawWeights, thresholds: rawThresholds 
 //                   type); `score` is the overlap of the two shapes; `suggest`
 //                   names the shared type and lists the same-name/different-type
 //                   fields as a caveat, so the evidence is never silently lost.
-const sharedNames = (a, b, ignored) => sharedTypeNames(a, b, ignored);
+const sharedNames = (a, b, ignored) => {
+	const list = [...ignored];
+	const facts = typeFacts(memberNames(a, list), memberNames(b, list));
+
+	return { same: facts.same, differ: facts.differ };
+};
 
 // Fraction of shared property names whose canonical type agrees (1 when there
 // are no shared names — no evidence to discount). Same definition as
-// matcher/properties.js so the fact score and the old-pipeline signal agree.
+// matcher/methods.ts so the fact score and the old-pipeline signal agree.
 const typeAgreement = (a, b) => {
 	const amap = new Map((a.properties || []).map((p) => [p.name, p.type]));
 	const bmap = new Map((b.properties || []).map((p) => [p.name, p.type]));
@@ -371,8 +405,8 @@ const typeAgreement = (a, b) => {
 const filteredNameSize = (e, ignored) =>
 	new Set((e.properties || []).map((p) => p.name).filter((n) => n && !ignored.has(n))).size;
 
-const decideFacts = (candidates, opts: any = {}) => {
-	const T = { ...DEFAULT_TUNING.properties, ...((opts.tuning || {}).properties || {}) };
+const decideFacts = (candidates, opts?) => {
+	const T = { ...DEFAULTS.tuning.properties, ...((opts.tuning || {}).properties || {}) };
 	const ignored = new Set(opts.ignoredMembers || []);
 	const facts = [];
 	for (const c of candidates || []) {
@@ -392,7 +426,7 @@ const decideFacts = (candidates, opts: any = {}) => {
 			// paths agree on a pair's similarity. Raw overlap (inter/min) saturates
 			// to 1.00 for any identical filtered name set; the matcher's small/tiny
 			// /single-shared/generic discounts pull a tiny full-overlap pair below it.
-			const score = round(propertyScore(a, b, { ignoredMembers: ignored, tuning: T }).score);
+			const score = round(shapeScore(a, b, { ignoredMembers: ignored, tuning: T }).score);
 			const caveat = differ.length ? ` (same name, different type: ${differ.join(", ")})` : "";
 			facts.push({
 				type: "extract",
@@ -409,4 +443,47 @@ const decideFacts = (candidates, opts: any = {}) => {
 	return facts;
 };
 
-export { decide, decideFacts, resolveWeights, resolveThresholds, DEFAULT_WEIGHTS, DEFAULT_THRESHOLDS };
+// ── One pair, one verdict ────────────────────────────────────────────────────
+// Owner's rule: one pair — one finding. The KIND is decided ONCE, by geometry
+// (equal sets → duplicate, a strict subset → partial), and the seriousness once,
+// by the user's thresholds; nothing re-decides either afterwards. Aliases are
+// reuse, not duplication, and are never a pair verdict.
+/** One pair, decided: the single funnel a candidate goes through. Null when the
+ *  pair is the same symbol twice (a re-export is not a duplicate) or when the
+ *  verdict is below every tier. */
+const matchPair = (a, b, opts?) => {
+	if (sameSymbol(a, b)) return null;
+	const o = opts ?? {};
+	const signals = matchSignals(a, b, o);
+	const decision = decide(a, b, { signals, weights: o.weights, thresholds: o.thresholds, ignored: o.ignoredMembers });
+	if (!decision.tier) return null;
+
+	return { a, b, decision, tier: decision.tier, kind: decision.kind, reason: decision.reason };
+};
+
+/** The same pair is reachable through several shared keys (a property name, a
+ *  value leaf, a base): keep the strongest verdict and never report `a b` and
+ *  `b a` as two findings. */
+type PairKeyed = { a: { id?: string }; b: { id?: string }; decision: { confidence?: number } };
+const dedupPairs = <T extends PairKeyed>(matches: readonly T[]): T[] => {
+	const best = new Map<string, T>();
+	for (const match of matches) {
+		const key = [match.a.id, match.b.id].sort().join("::");
+		const seen = best.get(key);
+		if (!seen || (match.decision.confidence ?? 0) > (seen.decision.confidence ?? 0)) best.set(key, match);
+	}
+
+	return [...best.values()];
+};
+
+export {
+	decide,
+	decideFacts,
+	dedupPairs,
+	matchPair,
+	geometryOf,
+	resolveWeights,
+	resolveThresholds,
+	DEFAULT_WEIGHTS,
+	DEFAULT_THRESHOLDS,
+};

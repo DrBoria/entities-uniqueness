@@ -65,5 +65,5 @@ export const signatureNote = (pair: ReportPair | undefined): PairNote | null => 
  * table the signal scored — no snapshot tree, no control-flow strip.
  */
 export const engine: PairEngine = {
-	board: buildPairBoard,
+	lanes: buildPairBoard,
 };

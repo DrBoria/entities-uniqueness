@@ -1,0 +1,16 @@
+{
+	"findings": [
+		{
+			"path": "LmStudioHandler.ts",
+			"line": 1,
+			"code": "duplicate",
+			"topSign": "inheritance"
+		},
+		{
+			"path": "UnboundHandler.ts",
+			"line": 1,
+			"code": "duplicate",
+			"topSign": "inheritance"
+		}
+	]
+}

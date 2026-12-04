@@ -10,28 +10,18 @@
 // The normalizer is framework-agnostic: frameworks (mobx, zustand, zod, ...)
 // run afterwards and re-normalize the entities they recognize.
 
-import { readFileSync } from "node:fs";
-import * as path from "node:path";
-import { Project, SyntaxKind, ts } from "ts-morph";
+import { SyntaxKind } from "ts-morph";
 import { canonicalType } from "./types";
 import { extractEnum } from "./enums";
 import { unionValues } from "./values";
 import { buildTree } from "./value-tree";
+import { releaseFile, resetProject, setTsConfig, sourceFor, withComponent } from "./program";
 
 // ── The program ─────────────────────────────────────────────────────────────
 //
-// A type is a question about the WHOLE project. `getType()` on a value imported
-// from another file answers `any` when the program cannot resolve that file, and
-// an unknown type makes two different shapes look identical — the matcher then
-// decides a duplicate on a fact the tool got wrong. So the program is built from
-// the repo's own tsconfig (`paths`, `baseUrl` and module resolution live there)
-// and reused across files, instead of a fresh single-file project per parse.
-// `setTsConfig` is the explicit override for a project that keeps its config
-// somewhere else.
-let project = null;
-let projectConfig;
-let explicitConfig = null;
-const fileCache = new Map();
+// The project, its per-config cache and the lifetime of one component live in
+// ./program.ts: `sourceFor` answers for a single file (the editor's path), and
+// `withComponent` parses an island leaves-first and drops the program after it.
 
 // ts-morph renders a type it had to resolve through a module as
 // `import("/abs/path").Name`. The path is environment-specific, so the same code
@@ -52,82 +42,6 @@ const compactShape = (text) =>
 		.replace(/;}/g, "}")
 		.replace(/\bArray<([^>]*)>/g, "$1[]")
 		.replace(/\bReadonlyArray<([^>]*)>/g, "$1[]");
-
-const setTsConfig = (configPath) => {
-	const next = configPath ? path.resolve(configPath) : null;
-	if (next === explicitConfig) return;
-	explicitConfig = next;
-	resetProject();
-};
-
-// FORGET THE PROGRAM. The project is a cache of everything read so far: its source
-// files, their nodes and the checker's answers about them. A run of one file wants that
-// cache; a run of a repository wants it to end, because the cache is the size of the
-// repository (measurably so: 10 000 files held ~660 MB even with every source file
-// removed after use, which is the AST-and-node layering ts-morph keeps per file rather
-// than the source text). Dropping it costs one program rebuild — the ambient `.d.ts`
-// files and the next file's imports — and gives all of it back.
-const resetProject = () => {
-	project = null;
-	projectConfig = undefined;
-	fileCache.clear();
-	ambientCache.clear();
-};
-
-const configFor = (file) => {
-	// The file's OWN tree first: a monorepo keeps a tsconfig per package, and the
-	// nearest one describes this file. The explicit path is the fallback for a
-	// project whose config does not sit above its sources.
-	return ts.findConfigFile(path.dirname(file), ts.sys.fileExists) || explicitConfig;
-};
-
-// The DECLARATION files a tsconfig pulls in, and nothing else: with
-// `skipAddingFilesFromTsConfig` the program has no root files at all, so an ambient
-// `.d.ts` the project relies on (a theme augmentation, a global namespace) would not
-// be there. Only `include`/`files` entries ending in `.d.ts` are taken, so the glob
-// walk of the config never turns into a parse of the tree — 22 ms against 990 ms for
-// letting ts-morph add every file, and the program is built lazily from the files the
-// rule actually asks about.
-const ambientCache = new Map();
-
-const ambientFilesOf = (config) => {
-	const known = ambientCache.get(config);
-	if (known !== undefined) return known;
-	let files = [];
-	try {
-		const parsed = ts.getParsedCommandLineOfConfigFile(config, {}, {
-			...ts.sys,
-			onUnRecoverableConfigFileDiagnostic: () => {},
-		});
-		files = (parsed?.fileNames || []).filter((name) => name.endsWith(".d.ts"));
-	} catch {
-		// A config ts-morph can read but `ts` cannot is not worth a crash: no ambient
-		// files is the same answer as a project without any.
-		files = [];
-	}
-	ambientCache.set(config, files);
-
-	return files;
-};
-
-const projectFor = (file) => {
-	const config = configFor(file);
-	if (project && config === projectConfig) return project;
-	projectConfig = config;
-	// ONE FILE AT A TIME, on purpose: the program this tool needs is the one around
-	// the file being read, and adding every file of the tsconfig spent ~1 s in every
-	// process before the first question was even asked. Types still resolve exactly
-	// as before — module resolution loads the imports on demand from the same config.
-	project = config
-		? new Project({ tsConfigFilePath: config, skipAddingFilesFromTsConfig: true })
-		: new Project({ compilerOptions: { allowJs: true, jsx: 1 /* React */ } });
-	if (config) {
-		for (const ambient of ambientFilesOf(config)) project.addSourceFileAtPathIfExists(ambient);
-	}
-	fileCache.clear();
-
-	return project;
-};
 
 // Placeholder type strings for values whose concrete type cannot be inferred.
 const GENERIC_TYPES = new Set(["object", "array"]);
@@ -623,24 +537,7 @@ const extractObject = (name, objectNode, { exported, sourceFile, imports }) => {
 // import specifiers in the file.
 const parseAndExtract = (file, options: any = {}) => {
 	const { requireExported = false } = options;
-	let text = options.text;
-	const program = projectFor(file);
-	let sourceFile = fileCache.get(file);
-	if (text !== undefined) {
-		// The editor's live buffer wins over the disk copy, on the SAME program —
-		// so every other file still resolves around it.
-		if (!sourceFile || sourceFile.getFullText() !== text)
-			sourceFile = program.createSourceFile(file, text, { overwrite: true });
-	} else {
-		text = readFileSync(file, "utf8");
-		if (!sourceFile) sourceFile = program.getSourceFile(file) ?? program.addSourceFileAtPath(file);
-		// ts-morph hands back the SourceFile it first read. A long-lived process (the
-		// ESLint server) would otherwise keep parsing the file as it was when the rule
-		// first saw it, and a saved edit would never reach the registry. The file being
-		// linted comes through the `text` branch above, not here.
-		else if (sourceFile.getFullText() !== text) sourceFile.refreshFromFileSystemSync();
-	}
-	fileCache.set(file, sourceFile);
+	const { sourceFile, text } = sourceFor(file, options.text);
 
 	const imports = new Set();
 	for (const decl of call(sourceFile, "getImportDeclarations") || []) {
@@ -758,30 +655,6 @@ const parseAndExtract = (file, options: any = {}) => {
 	return { entities, sourceFile, text, imports };
 };
 
-// ONE FILE AT A TIME MEANS LETTING IT GO. The program is shared across files and must
-// be — a type imported from another file is only a type when the program can resolve
-// it — but every parsed file stays in it as an AST and as a checker unit, and so does
-// `fileCache`. A run that walks a whole repository therefore accumulates the repository:
-// the index run died at 1.2 GB on 10 000 files while every entity had ALREADY been
-// handed to the index, which is what says the parser was holding it, not the caller.
-// Dropping the source file once its entities are taken is safe: module resolution reads
-// from disk on demand, so a later file that imports this one brings it back for exactly
-// as long as that question needs it.
-const releaseFile = (file) => {
-	if (project === null) return false;
-	const cached = fileCache.get(file);
-	fileCache.delete(file);
-	const source = cached ?? project.getSourceFile(file);
-	if (!source) return false;
-	try {
-		project.removeSourceFile(source);
-
-		return true;
-	} catch {
-		return false;
-	}
-};
-
 // Convenience: entities from a file on disk.
 const extractFromFile = (file) => parseAndExtract(file).entities;
 
@@ -792,6 +665,7 @@ export {
 	inferType,
 	objectLiteralMembers,
 	parseAndExtract,
+	withComponent,
 	releaseFile,
 	resetProject,
 	setTsConfig,

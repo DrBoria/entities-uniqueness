@@ -5,8 +5,7 @@
 // or an array; normalize both to a list so a single base is not spread into
 // characters. An alias is shown as its own row so the board can draw the link.
 
-import { score } from "@md-code/entities-uniqueness/matcher/inheritance";
-import { effectiveHeritage } from "@md-code/entities-uniqueness/matcher/heritage";
+import { effectiveHeritage, score } from "@md-code/entities-uniqueness/matcher/inheritance";
 import { ignoredOf } from "@md-code/entities-uniqueness/report/matchers/effective";
 
 const listOf = (value) => (value == null ? [] : Array.isArray(value) ? value : [value]);

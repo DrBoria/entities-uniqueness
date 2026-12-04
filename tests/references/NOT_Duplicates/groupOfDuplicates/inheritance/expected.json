@@ -1,0 +1,7 @@
+{
+	"findings": [],
+	"groups": [
+		{ "members": ["Separator/index.tsx", "StatusText/index.tsx"] },
+		{ "members": ["Stack/index.tsx", "SubtleText/index.tsx"] }
+	]
+}

@@ -46,6 +46,7 @@ export const ReportPage = ({ tab, params, data }: ReportPageProps) => {
 	return (
 		<ReportShell
 			subject={meta.repoName}
+			meta={{ tool: meta.tool, version: meta.version, files: meta.filesScanned, entities: count }}
 			caption={
 				<>
 					<Chip $status="accent">

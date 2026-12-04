@@ -1,56 +1,172 @@
-// The package's ORDINARY rule set. `base.js` is the repo's standard rules
-// (eslint:recommended + both typescript-eslint recommended sets, security,
-// `any`/`as unknown`/suppression bans); it is required from the published
-// `@md-code/config` devDependency, so a standalone repository has no `../eslint`
-// to require by path.
-//
-// The three uniqueness products ARE wired here (below): that is what makes them
-// work in an editor, where no whole-workspace pass runs. They stay cheap per
-// package because each rule builds its catalogue ONCE per process (from the
-// shared file index when it is warm) and writes it to a package-private path —
-// the repo-wide `reports/*-catalog.json` artifacts still come from the one
-// full-repo products pass. The architecture rule is NOT wired here: it builds a
-// repo-wide ts-morph state per process, i.e. one full scan per package.
-const { base: baseConfig, products: productsConfig } = require("@md-code/config/eslint");
-const path = require("node:path");
-	// The scan scope of the repository this package lives in comes from the ONE place
-	// it is stated — the root `eslint.config.cjs` — so `eslint .` here skips exactly
-	// what a repo-wide run skips. Never a copy.
-	const repositoryConfig = require(path.resolve(__dirname, "..", "..", "eslint.config.cjs"));
-// The parser comes from the shared config (`base`): this package has no
-// `@typescript-eslint/parser` of its own to resolve.
+"use strict";
 
-// `tests/**` is ignored ENTIRELY, matching the follow-architecture engine's own
-// `eslint.config.mjs` (FA precedent). The `tests/duplicates/` and
-// `tests/NOT_duplicates/` folders are FIXTURES — deliberately messy /
-// deliberately-identical sample code the scanners READ as input — and the
-// `*.test.ts` files load the CJS `dist/` through `createRequire`, like FA's. The
-// tests RUN via vitest; they are not package source, so they are not linted.
+// This package's ESLint config: plain flat config, the eslint-plugin-prettier way —
+// global ignores, the public presets, then the md-code plugins from devDependencies.
+
+const { FlatCompat } = require("@eslint/eslintrc");
+const js = require("@eslint/js");
+const typescriptEslint = require("@typescript-eslint/eslint-plugin");
+const tsParser = require("@typescript-eslint/parser");
+const importPlugin = require("eslint-plugin-import");
+const security = require("eslint-plugin-security");
+
+const entities = require("@md-code/entities-uniqueness").plugin;
+const components = require("@md-code/component-uniqueness").plugin;
+const utils = require("@md-code/utils-uniqueness").plugin;
+
+// These presets still ship legacy string configs only; FlatCompat translates them.
+const compat = new FlatCompat({
+	baseDirectory: __dirname,
+	recommendedConfig: js.configs.recommended,
+	allConfig: js.configs.all,
+});
+
 module.exports = [
 	{
-		// `package-metadata.d.ts` is the type stub that keeps `package.json` out of the tsconfig program.
-		ignores: ["dist/**", "node_modules/**", "reports/**", "tests/**", "package-metadata.d.ts"],
+		ignores: [
+			"**/node_modules/**",
+			"**/dist/**",
+			"**/reports/**",
+			"**/*.config.js",
+			"**/*.config.cjs",
+			"**/.next",
+			"**/.keystone",
+		],
 	},
-	...baseConfig,
+	...compat
+		.extends(
+			"eslint:recommended",
+			"plugin:@typescript-eslint/recommended",
+			"plugin:anti-trojan-source/recommended",
+			"plugin:@typescript-eslint/stylistic",
+		)
+		.map((config) => ({ ...config, files: ["**/*.ts", "**/*.tsx"] })),
 	{
-		// Type information comes from BOTH projects: `tsconfig.json` is the build
-		// project and `tsconfig.eslint.json` adds what the build excludes (the
-		// `report/user-report/src` UI and `vitest.config.ts`), so no linted file is
-		// "not included by any tsconfig".
+		...security.configs.recommended,
+		// Every security rule is an `error`: a finding here is a defect, not advice.
+		rules: Object.fromEntries(Object.keys(security.rules).map((name) => [`security/${name}`, "error"])),
+	},
+	{
 		files: ["**/*.ts", "**/*.tsx"],
+		plugins: { "@typescript-eslint": typescriptEslint, import: importPlugin },
+		linterOptions: {
+			reportUnusedDisableDirectives: false,
+			noInlineConfig: true,
+		},
 		languageOptions: {
-			parserOptions: {
-				project: ["./tsconfig.json", "./tsconfig.eslint.json"],
-				tsconfigRootDir: __dirname,
-			},
+			parser: tsParser,
+			ecmaVersion: 2022,
+			sourceType: "module",
+		},
+		rules: {
+			"security/detect-object-injection": "off",
+			"no-constant-condition": "off",
+			"@typescript-eslint/consistent-type-definitions": "off",
+			"@typescript-eslint/dot-notation": "off",
+			"@typescript-eslint/prefer-nullish-coalescing": "off",
+			"@typescript-eslint/no-base-to-string": "off",
+			"@typescript-eslint/no-empty-function": "off",
+			"@typescript-eslint/array-type": "off",
+			"@typescript-eslint/no-unsafe-argument": "off",
+			"@typescript-eslint/no-unsafe-member-access": "off",
+			"@typescript-eslint/no-unnecessary-type-assertion": "off",
+			"@typescript-eslint/no-unsafe-call": "off",
+			"@typescript-eslint/unbound-method": "off",
+			"@typescript-eslint/non-nullable-type-assertion-style": "off",
+			"@typescript-eslint/restrict-template-expressions": "off",
+			"@typescript-eslint/no-unused-vars": [
+				"error",
+				{
+					argsIgnorePattern: "^_",
+					varsIgnorePattern: "^_",
+				},
+			],
+			// Type-aware: needs `parserOptions.project`, which a plain config has not.
+			"@typescript-eslint/no-misused-promises": "off",
+			"@typescript-eslint/consistent-type-imports": [
+				"warn",
+				{
+					prefer: "type-imports",
+					fixStyle: "separate-type-imports",
+				},
+			],
+			"import/consistent-type-specifier-style": ["error", "prefer-top-level"],
+			"@typescript-eslint/no-unsafe-assignment": "off",
+			"@typescript-eslint/no-unsafe-return": "off",
+			"@typescript-eslint/no-redundant-type-constituents": "off",
+			"@typescript-eslint/no-explicit-any": "error",
+			"@typescript-eslint/ban-ts-comment": [
+				"error",
+				{
+					"ts-expect-error": true,
+					"ts-ignore": true,
+					"ts-nocheck": true,
+					"ts-check": true,
+					minimumDescriptionLength: 3,
+				},
+			],
+			"no-restricted-imports": [
+				"error",
+				{
+					patterns: [
+						{
+							group: ["../*"],
+							message:
+								"Relative imports from parent directories are forbidden. Please use absolute imports (e.g. @md/...) or sibling imports (./).",
+						},
+					],
+				},
+			],
+			"no-restricted-syntax": [
+				"error",
+				{
+					selector:
+						"TSAsExpression[typeAnnotation.type='TSTypeReference'][typeAnnotation.typeName.name='unknown'], TSAsExpression[typeAnnotation.type='TSUnknownKeyword']",
+					message: "Do not use `as unknown`. It is strictly forbidden.",
+				},
+				{
+					selector:
+						"VariableDeclarator[id.name=/^[A-Z][A-Z0-9_]*$/][init.type='Literal'][init.value=/^#([0-9a-fA-F]{3}){1,2}$/]",
+					message: "Do not define hex color constants. Use theme variables instead.",
+				},
+				{
+					selector:
+						"VariableDeclarator[id.name=/^[A-Z][A-Z0-9_]*$/][init.type='Literal'][init.value=/^-?\\d+(\\.\\d+)?(px|rem|em|vh|vw|%)$/]",
+					message: "Do not define CSS unit constants. Use theme variables instead.",
+				},
+			],
+			"no-warning-comments": [
+				"error",
+				{
+					terms: [
+						"eslint-disable",
+						"eslint-disable-next-line",
+						"eslint-disable-line",
+						"eslint-enable",
+						"stylelint-disable",
+						"stylelint-disable-next-line",
+						"stylelint-disable-line",
+						"prettier-ignore",
+						"ts-ignore",
+						"ts-nocheck",
+						"ts-check",
+						"ts-expect-error",
+					],
+					location: "anywhere",
+				},
+			],
 		},
 	},
-	// The uniqueness rules anchor their root on the nearest `.git` above the linted
-	// file — and this package is a repository of its own, so that would be THIS
-	// folder, not the monorepo whose `.turbo/md-code/file-index.jsonl` they read. The
-	// monorepo root is therefore stated here, in the package's ESLint config: two
-	// levels above this file.
-	// The repository scope, from the root config.
-	{ ignores: repositoryConfig.ignores },
-	...productsConfig.configure({ root: path.resolve(__dirname, "..", "..") }),
+	{
+		plugins: {
+			"md-code-entities": entities,
+			"md-code-components": components,
+			"md-code-utils": utils,
+		},
+		rules: {
+			"md-code-entities/entities-uniqueness": "error",
+			"md-code-components/component-uniqueness": "error",
+			"md-code-utils/utils-uniqueness": "error",
+		},
+	},
 ];

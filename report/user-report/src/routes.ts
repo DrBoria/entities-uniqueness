@@ -3,8 +3,7 @@
 //
 // THREE tabs, because there are three questions worth an entry: what the run
 // concluded (summary), where it is (by folder), which rows are worth opening
-// (findings). "By similarity" and the single pair stay reachable pages without a
-// tab of their own.
+// (findings). The pair page stays reachable by link without a tab of its own.
 
 export interface Route {
 	key: string;
@@ -17,7 +16,6 @@ export const ROUTES: readonly Route[] = [
 	{ key: "summary", label: "Summary" },
 	{ key: "folders", label: "By folder" },
 	{ key: "findings", label: "Findings" },
-	{ key: "groups", label: "By similarity", nav: false },
 	{ key: "pair", label: "Pair", nav: false },
 ];
 

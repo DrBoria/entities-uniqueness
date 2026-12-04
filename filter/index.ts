@@ -12,8 +12,19 @@ import * as dropUsages from "./usages";
 import * as dropStoreLinked from "./store-linked";
 import * as frameworkResidual from "./framework-residual";
 import * as dropSameSymbol from "./same-symbol";
+import { isKnownDuplicate } from "./known-duplicates";
 
-const REGISTRY: any[] = [dropInheritance, dropUsages, dropStoreLinked, frameworkResidual, dropSameSymbol];
+// C39: two file sets declared in `knownDuplicates: [[globA, globB], ...]` are allowed to
+// mirror each other; the list travels with the filter tuning (index/worker.ts, index/workflow.ts).
+const knownDuplicate = {
+	name: "known-duplicate",
+	makeTest: (tuning) => (match) =>
+		isKnownDuplicate(match.a.sourceFile, match.b.sourceFile, (tuning || {}).knownDuplicates)
+			? `known-duplicate: ${match.a.sourceFile} ↔ ${match.b.sourceFile}`
+			: null,
+};
+
+const REGISTRY: any[] = [dropInheritance, dropUsages, dropStoreLinked, frameworkResidual, dropSameSymbol, knownDuplicate];
 
 const applyFilters = (matches, { tuning }: any = {}) => {
 	const tests = REGISTRY.map((f) => ({

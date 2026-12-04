@@ -54,7 +54,7 @@ const finding = ({
 	members = null,
 	suffix = "",
 }) => {
-	const kind = kindOfCode(code) ?? KIND.Similar;
+	const kind = kindOfCode(code) ?? KIND.Partial;
 	const meta = kindOf(kind);
 	// KIND names WHAT the finding is; SEVERITY (a separate axis) is the small
 	// badge beside it.
@@ -84,33 +84,32 @@ const finding = ({
 	};
 };
 
-// The code for a tier: duplicate / extract / similar / alias each have their own
-// verdict. An alias is reuse, not duplication, so it never maps to Duplicate.
-const codeOfTier = (tier) =>
-	tier === TIER.Error
+// The code for a KIND: `duplicate` and `partial` are the two verdicts, an alias is
+// is reuse rather than duplication, and every legacy band (`extract`,
+// `inclusion`) reads as the verdict it always meant.
+const codeOfKind = (kind) =>
+	kind === KIND.Duplicate
 		? CODE.Duplicate
-		: tier === TIER.Extract
-			? CODE.Extract
-			: tier === "alias"
-				? CODE.Alias
-				: CODE.Similar;
+		: kind === KIND.Alias
+			? CODE.Alias
+			: kind === KIND.Inclusion
+				? CODE.Inclusion
+				: CODE.Partial;
 
 const pairFinding = (match, opts = {}) => {
 	// The effective compared-member set is the SAME list the report models use: the
 	// decision-maker already scored without the ignored members, and the payload
 	// states them so no screen can invent a comparison.
 	const decision = explain(match.decision, effectiveMembers(match.a, match.b, opts));
-	const code = codeOfTier(match.tier ?? match.decision.tier);
+	const code = codeOfKind(match.kind ?? match.decision.kind);
 	const left = place(match.a);
 	const right = place(match.b);
 	const fix =
 		code === CODE.Duplicate
 			? asks.useShared(left, right)
-			: code === CODE.Extract
+			: code === CODE.Partial
 				? asks.extractType(left, right, match.decision.shared ?? [])
-				: code === CODE.Alias
-					? asks.none()
-					: asks.none();
+				: asks.none();
 
 	return finding({
 		id: `${code}:${left.path}#${left.name}=>${right.path}#${right.name}`,
@@ -149,40 +148,21 @@ const droppedFinding = (dropped, opts = {}) => {
 	});
 };
 
-const clusterFinding = (cluster, index) => {
-	const members = cluster.members ?? [];
-	const weakest = (cluster.pairs ?? []).reduce((min, p) => Math.min(min, p.decision?.confidence ?? 1), 1);
-	const names = members.map((m) => m.name).join(", ");
-
-	return finding({
-		id: `cluster:${index}:${members.map((m) => `${m.sourceFile}#${m.name}`).join("|")}`,
-		code: CODE.Cluster,
-		params: { count: members.length, confidence: `${conf(weakest)} (${pct(weakest)})` },
-		left: place(members[0]),
-		right: null,
-		fix: asks.extractType(place(members[0]), place(members[1] ?? members[0]), []),
-		decision: null,
-		evidence: { names },
-		members: members.map((m) => ({ ...place(m), side: SIDE.A })),
-	});
-};
-
 // Every finding the run produced, in one flat list. The order is the reading
-// order of the terminal report: verdicts (duplicate → extract → similar), then
-// cross-file clusters, then what was filtered out.
+// order of the terminal report: verdicts (duplicate → partial), then what was
+// filtered out.
 const describeComp = (comp) => {
 	const out = [];
-	const order = { [TIER.Error]: 0, [TIER.Extract]: 1, [TIER.Warn]: 2 };
+	const order = { [TIER.Error]: 0, [TIER.Warn]: 1 };
 	const opts = { ignoredMembers: comp.ignoredMembers ?? [], tuning: comp.tuning ?? {} };
 	const matches = [...(comp.matches ?? [])].sort(
 		(a, b) =>
 			(order[a.tier] ?? 3) - (order[b.tier] ?? 3) || (b.decision?.confidence ?? 0) - (a.decision?.confidence ?? 0),
 	);
 	for (const match of matches) out.push(pairFinding(match, opts));
-	(comp.clusters ?? []).forEach((cluster, i) => out.push(clusterFinding(cluster, i)));
 	(comp.dropped ?? []).forEach((d) => out.push(droppedFinding(d, opts)));
 
 	return out;
 };
 
-export { describeComp, pairFinding, droppedFinding, clusterFinding, place, conf, pct };
+export { describeComp, pairFinding, droppedFinding, place, conf, pct };

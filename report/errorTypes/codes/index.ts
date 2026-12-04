@@ -23,9 +23,12 @@ import { CODE, KIND } from "@md-code/entities-uniqueness/constants";
 const CODES = {
 	// ── Verdicts ────────────────────────────────────────────────────────────
 	[CODE.Duplicate]: { kind: KIND.Duplicate, sentence: (p) => fill(PHRASES.duplicate, p) },
-	[CODE.Extract]: { kind: KIND.Extract, sentence: (p) => fill(PHRASES.extract, p) },
-	[CODE.Similar]: { kind: KIND.Similar, sentence: (p) => fill(PHRASES.similar, p) },
-	[CODE.Cluster]: { kind: KIND.Cluster, sentence: (p) => fill(PHRASES.cluster, p) },
+	// `partial` is the one code a non-duplicate carries: one side's shape is
+	// contained in the other's. `extract` survives only as the code old catalogs
+	// were written with, and it renders the same partial sentence — below the warn
+	// cut a pair is not a finding at all.
+	[CODE.Partial]: { kind: KIND.Partial, sentence: (p) => fill(PHRASES.extract, p) },
+	[CODE.Extract]: { kind: KIND.Partial, sentence: (p) => fill(PHRASES.extract, p) },
 	[CODE.Inclusion]: { kind: KIND.Inclusion, sentence: (p) => fill(PHRASES.inclusion, p) },
 	[CODE.Alias]: { kind: KIND.Alias, sentence: (p) => fill(PHRASES.alias, p) },
 	[CODE.FilteredOut]: { kind: KIND.Dropped, sentence: (p) => fill(PHRASES.filtered, p) },
@@ -38,7 +41,6 @@ const CODES = {
 	[CODE.OptionValue]: { kind: null, sentence: (p) => fill(MESSAGES.optionValue, p) },
 	[CODE.OptionInvalid]: { kind: null, sentence: (p) => fill(MESSAGES.optionInvalid, p) },
 	[CODE.UnknownArgument]: { kind: null, sentence: (p) => fill(MESSAGES.unknownArgument, p) },
-	[CODE.NoScanRoots]: { kind: null, sentence: () => MESSAGES.noScanRoots },
 	[CODE.ConfigUnreadable]: { kind: null, sentence: (p) => fill(MESSAGES.configUnreadable, p) },
 	[CODE.ParseFailed]: { kind: null, sentence: (p) => fill(MESSAGES.parseFailed, p) },
 	[CODE.NoticeDetail]: { kind: null, sentence: (p) => fill(MESSAGES.noticeDetail, p) },
@@ -58,6 +60,6 @@ const render = (code, params) => {
 const kindOfCode = (code) => CODES[code]?.kind ?? null;
 
 // The finding class for a code, with the shared label/colour of that class.
-const metaOfCode = (code) => kindOf(kindOfCode(code) ?? KIND.Similar);
+const metaOfCode = (code) => kindOf(kindOfCode(code) ?? KIND.Partial);
 
 export { CODES, render, kindOfCode, metaOfCode };

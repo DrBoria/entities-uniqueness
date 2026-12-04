@@ -1,7 +1,7 @@
 "use strict";
 
 // Every message that is NOT about a verdict: what the run says when it cannot
-// start (`no scan roots`), cannot read (`could not parse …`), cannot write
+// start (`unknown argument`), cannot read (`could not parse …`), cannot write
 // (`catalog could not be written`) or genuinely broke.
 //
 // They live beside the verdict wording for the same reason: the CLI must not
@@ -15,10 +15,6 @@ const MESSAGES = Object.freeze({
 	optionValue: "{flag} requires a value{suffix}",
 	optionInvalid: "{flag} {requirement}",
 	unknownArgument: "unknown argument: {arg} (see --help)",
-
-	// ── Preconditions ───────────────────────────────────────────────────────
-	noScanRoots:
-		"no scan roots: pass --roots <dir1>:<dir2> or set roots in the rule options (eslint.config.js / md-code-entities-uniqueness.config.js)",
 
 	// ── Files the run could not read ────────────────────────────────────────
 	configUnreadable: "could not read {path}",

@@ -9,7 +9,7 @@ import { KIND, SIDE, TIER } from "@md-code/entities-uniqueness/constants";
 // all describe the same record are ONE finding ("this shape is being reinvented"),
 // not eight. Entities has no canonical folder, so a group is a CONNECTED
 // COMPONENT of the pair graph: every entity reachable from another through a
-// duplicate/extract/similar pair belongs to the same group.
+// duplicate/partial pair belongs to the same group.
 //
 // Members carry the per-pair numbers, so the group row can show the strongest
 // and the weakest link, and opening the group opens every diff it contains.
@@ -49,7 +49,9 @@ const buildGroups = (findings) => {
 		if (ra !== rb) parent.set(ra, rb);
 	};
 
-	const pairs = findings.filter((f) => f.kind === KIND.Duplicate || f.kind === KIND.Extract || f.kind === KIND.Similar);
+	// Every finding the caller passes is a pair row already (the page builds groups
+	// OUT of pair rows), so nothing is filtered by kind here.
+	const pairs = findings;
 	for (const f of pairs) union(placeKey(f.left), placeKey(f.right));
 
 	// Collect members and findings per component.
@@ -74,8 +76,10 @@ const buildGroups = (findings) => {
 
 		return {
 			id: `group:${root}`,
-			kind: KIND.Cluster,
+			kind: KIND.Duplicate,
 			name,
+			// The title a list prints: the shared name and how many entities carry it.
+			label: `${name} (${members.length} members)`,
 			canonical: null,
 			members,
 			findingIds: comp.findingIds,

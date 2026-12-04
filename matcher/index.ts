@@ -1,38 +1,72 @@
 "use strict";
 
-// Aggregates the per-signal matchers into a single signal bundle.
+// MATCHER: the five signals, aggregated into one answer.
 //
-// Each signal reports { score, hasEvidence, evidence } so the decision maker
-// can weight them and explain its verdict. See ./properties.js, ./methods.js,
-// ./signature.js, ./values.js, ./inheritance.js for the individual matchers.
-//
-// `name` is computed too, but it is NOT a verdict tab: it is the always-on bonus
-// the decision-maker folds into the signature verdict (a name is part of a
-// signature). The report shows it inside the Signature group, never on its own.
+// This is the only entry point the decision-maker uses. `matchSignals` computes
+// every signal for a pair and blends them into one confidence; `hasEvidence`
+// says whether ANY signal had something to say. `name` rides in the evidence
+// (a name is part of a signature) but never gates: entities with no shape at
+// all still get the name they were compared by.
 
-import * as properties from "./properties";
-import * as methods from "./methods";
-import * as signature from "./signature";
-import * as values from "./values";
-import * as name from "./name";
-import * as inheritance from "./inheritance";
-import { createComparisonCache } from "./comparison-cache";
+import { DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
+import { IDENTITY_SIGNALS, SIGNAL } from "@md-code/entities-uniqueness/constants";
+import { score as inheritanceScore } from "./inheritance";
+import { score as methodsScore, shapeScore } from "./methods";
+import { nameScore, score as signatureScore } from "./signature";
+import { score as valuesScore } from "./values";
 
-// The comparison itself. With a per-run cache in `opts.comparisonCache` (see
-// ./comparison-cache.ts) an identical comparison — same content on both sides,
-// whatever paths it came from — is computed once and reused.
-const compareSignals = (a, b, opts: any = {}): any => ({
-	properties: properties.score(a, b, opts),
-	methods: methods.score(a, b, opts),
-	signature: signature.score(a, b, opts),
-	values: values.score(a, b, opts),
-	inheritance: inheritance.score(a, b, opts),
-	name: name.score(a, b, opts),
+const round = (n: number): number => Math.round(n * 1000) / 1000;
+
+const present = (signal): boolean => Boolean(signal) && signal.hasEvidence !== false;
+
+const signalsOf = (a, b, opts?) => ({
+	[SIGNAL.Properties]: shapeScore(a, b, opts),
+	[SIGNAL.Methods]: methodsScore(a, b, opts),
+	[SIGNAL.Signature]: signatureScore(a, b, opts),
+	[SIGNAL.Values]: valuesScore(a, b, opts),
+	[SIGNAL.Inheritance]: inheritanceScore(a, b, opts),
+	[SIGNAL.Name]: nameScore(a, b, opts),
 });
 
-const matchSignals = (a, b, opts: any = {}): Record<string, any> =>
-	opts.comparisonCache
-		? opts.comparisonCache.compare(a, b, () => compareSignals(a, b, opts))
-		: compareSignals(a, b, opts);
+/**
+ * Blend one pair's signals into a confidence.
+ *
+ * The identity signals SHARE an identity budget: a pair is judged on the
+ * evidence it has, so each signal that fired is re-normalised over the ones
+ * that fired and the whole budget is spent on them — a shape with properties
+ * and no methods is not punished for having no methods. A signal that fired
+ * with no evidence at all (`hasEvidence === false`) is left out entirely.
+ *
+ * `name` is added on top of the budget, never instead of it: two identical
+ * shapes called differently are still duplicates (duplication does not care
+ * about the label), and two different shapes with a similar name are not.
+ */
+const combine = (signals, rawWeights?) => {
+	const weights = { ...DEFAULTS.weights, ...(rawWeights || {}) };
+	const evidencing = IDENTITY_SIGNALS.filter((key) => present(signals[key]));
+	const budget = IDENTITY_SIGNALS.reduce((sum, key) => sum + (weights[key] ?? 0), 0);
+	const fired = evidencing.reduce((sum, key) => sum + (weights[key] ?? 0), 0);
+	const contributions: Record<string, number> = {};
+	let score = 0;
+	for (const key of evidencing) {
+		if (fired === 0) break;
+		const share = (weights[key] ?? 0) / fired;
+		contributions[key] = signals[key].score * share * budget;
+		score += contributions[key];
+	}
+	const name = present(signals[SIGNAL.Name]) ? signals[SIGNAL.Name].score : 0;
+	contributions[SIGNAL.Name] = name * (weights[SIGNAL.Name] ?? 0);
+	score += contributions[SIGNAL.Name];
+	return { score: round(score), contributions, evidencing };
+};
 
-export { matchSignals, createComparisonCache, properties, methods, signature, values, name, inheritance };
+/** Every signal for one pair, blended. Called only by the decision-maker. */
+const matchSignals = (a, b, opts?) => {
+	const o = opts ?? {};
+	const evidence = signalsOf(a, b, o);
+	const blended = combine(evidence, o.weights);
+	const hasEvidence = Object.keys(evidence).some((key) => present(evidence[key]));
+	return { score: blended.score, hasEvidence, evidence };
+};
+
+export { combine, matchSignals };

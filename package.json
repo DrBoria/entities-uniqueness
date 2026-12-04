@@ -2,7 +2,7 @@
 	"name": "@md-code/entities-uniqueness",
 	"version": "0.3.4",
 	"private": false,
-	"description": "ESLint rule + CLI that finds duplicate entities (classes, interfaces, object shapes, constructor functions) sharing the same members across the codebase — they should be declared once.",
+	"description": "ESLint rule that finds duplicate entities (classes, interfaces, object shapes, constructor functions) sharing the same members across the codebase \u2014 they should be declared once.",
 	"license": "Apache-2.0",
 	"author": "DrBoria <dr.boria@gmail.com>",
 	"repository": {
@@ -14,13 +14,10 @@
 	},
 	"homepage": "https://github.com/DrBoria/entities-uniqueness#readme",
 	"engines": {
-		"node": ">=18"
+		"node": ">=22.13"
 	},
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
-	"bin": {
-		"md-code-entities-uniqueness": "dist/main.js"
-	},
 	"files": [
 		"dist/",
 		"README.md",
@@ -29,9 +26,10 @@
 	"exports": {
 		".": "./dist/index.js",
 		"./plugin": "./dist/index.js",
-		"./config": "./dist/config.js",
+		"./rule": "./dist/rule.js",
+		"./config/defaults": "./dist/config/defaults.js",
+		"./config/paths": "./dist/config/paths.js",
 		"./report": "./dist/report/index.js",
-		"./logger": "./dist/logger/index.js",
 		"./package.json": "./package.json",
 		"./*": "./dist/*.js",
 		"./*.js": "./dist/*.js"
@@ -43,8 +41,6 @@
 		"build": "npm run clean && tsc -p tsconfig.json && npm run prebuild:report",
 		"prebuild:report": "node scripts/build-report-bundle.mjs",
 		"typecheck": "tsc -p tsconfig.json --noEmit",
-		"gen:catalog": "node dist/main.js",
-		"overview": "node dist/main.js --overview",
 		"test": "vitest run",
 		"lint": "eslint .",
 		"prepublishOnly": "npm run build && vitest run --no-file-parallelism"
@@ -77,7 +73,13 @@
 		"styled-components": "^6.6.0",
 		"vitest": "^5.0.3",
 		"@md-code/styles": "workspace:^",
-		"@md-code/config": "workspace:^"
+		"@eslint/eslintrc": "^3.1.0",
+		"@eslint/js": "^9.9.1",
+		"@typescript-eslint/eslint-plugin": "^7.18.0",
+		"@typescript-eslint/parser": "^7.18.0",
+		"eslint-plugin-anti-trojan-source": "^1.1.1",
+		"eslint-plugin-import": "^2.29.1",
+		"eslint-plugin-security": "^3.0.1"
 	},
 	"publishConfig": {
 		"access": "public"

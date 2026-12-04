@@ -57,14 +57,11 @@ const signalColor = (key) => signalOf(key).color;
 
 // What each KIND of finding IS. KIND and SEVERITY are two axes: the KIND chip
 // names what the finding is; a small SEVERITY badge sits beside it (see
-// SEVERITY_BADGE). Two kinds are the exception: `duplicate` and `similar` ARE
-// their severity words (X-K: duplicate→error, similar→warn), so they carry no
-// KIND chip — the severity badge already says it. They stay in the domain
-// (`KIND`, `KIND_LIST`, `KIND_SEVERITY`) so counting keeps working; only this
-// chip vocabulary omits them.
+// SEVERITY_BADGE). `duplicate` is the geometry of every pair verdict, so it
+// carries no KIND chip — the severity badge already names its tier.
 const KINDS = {
-	[KIND.Extract]: { label: "Extract", color: "#56c8a8", action: "extract a shared type" },
-	[KIND.Cluster]: { label: "Cross-file cluster", color: "#e879a0", action: "extract one shared type" },
+	[KIND.Partial]: { label: "Partial", color: "#56c8a8", action: "extract a shared type" },
+	[KIND.Extract]: { label: "Partial", color: "#56c8a8", action: "extract a shared type" },
 	[KIND.Inclusion]: { label: "Inclusion", color: "#b48ef0", action: "reuse the larger type" },
 	[KIND.Alias]: { label: "Alias / inheritance", color: "#9aa7ff", action: "reuse the target — already shared" },
 	[KIND.Dropped]: { label: "Filtered out", color: "#6b7788", action: "none — a filter explained it away" },
@@ -72,9 +69,9 @@ const KINDS = {
 };
 
 // The finding kinds that still get a KIND chip, in the domain's order. Used by
-// the kind filter and any place that enumerates chips; `duplicate` / `similar`
-// are intentionally absent (they are only ever the severity badge).
-const KIND_CHIPS = Object.freeze(KIND_LIST.filter((k) => k !== KIND.Duplicate && k !== KIND.Similar));
+// the kind filter and any place that enumerates chips; `duplicate`
+// is intentionally absent (it is only ever the severity badge).
+const KIND_CHIPS = Object.freeze(KIND_LIST.filter((k) => k !== KIND.Duplicate));
 
 // SEVERITY is the separate axis (how loud). It is a small badge next to the KIND
 // word, never a replacement for it. Only the ESLint console prints the raw
@@ -89,26 +86,23 @@ const severityBadge = (severity) => SEVERITY_BADGE[severity] ?? SEVERITY_BADGE.o
 
 const kindOf = (key) => KINDS[key] ?? { label: "", color: "", action: "" };
 
-// The colour a kind chip is painted with. Chip-less kinds (duplicate/similar)
-// fall back to their severity colour so the kind filter still reads as the
-// Error/Warn it maps to.
+// The colour a kind chip is painted with. A chip-less kind (`duplicate`)
+// falls back to its severity colour so the kind filter still reads as Error/Warn.
 const chipColorOf = (key) => kindOf(key).color || severityBadge(severityOf(key)).color;
 
-// The chip kinds as a COUNTABLE list for the summary tiles. `duplicate` and
-// `similar` are counted by the Errors / Warnings stats at the top instead, so
-// they are not tiles here.
+// The chip kinds as a COUNTABLE list for the summary tiles. `duplicate`
+// is counted by the Errors / Warnings stats at the top instead, so it is not a
+// tile here.
 const KIND_TILES = Object.freeze([
-	{ key: KIND.Extract, label: "Extraction candidates" },
-	{ key: KIND.Cluster, label: "Cross-file copies" },
+	{ key: KIND.Partial, label: "Partials" },
 	{ key: KIND.Inclusion, label: "Contained shapes" },
 	{ key: KIND.Alias, label: "Aliases / inheritance" },
 	{ key: KIND.Dropped, label: "Filtered out" },
 ]);
 
 const TIER_LABEL = {
-	[TIER.Error]: "Error (confidence ≥ error threshold)",
-	[TIER.Extract]: "Extraction candidate — Error (extract ≤ confidence < error)",
-	[TIER.Warn]: "Warning (warn ≤ confidence < extract)",
+	[TIER.Error]: "Errors (confidence ≥ error threshold)",
+	[TIER.Warn]: "Warnings (warn ≤ confidence < error)",
 	none: "Below every threshold",
 };
 

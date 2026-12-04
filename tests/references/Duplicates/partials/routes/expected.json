@@ -1,0 +1,7 @@
+{
+	"findings": [
+		{ "path": "component-uniqueness/routes.ts", "line": 10, "code": "duplicate", "topSign": "properties" },
+		{ "path": "utils-uniqueness/routes.ts", "line": 7, "code": "duplicate", "topSign": "properties" }
+	],
+	"partials": [{ "path": "component-uniqueness/routes.ts", "line": 10, "code": "duplicate" }]
+}

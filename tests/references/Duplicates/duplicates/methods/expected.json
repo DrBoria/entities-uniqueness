@@ -1,0 +1,16 @@
+{
+	"findings": [
+		{
+			"path": "RequestyHandler.ts",
+			"line": 1,
+			"code": "duplicate",
+			"topSign": "methods"
+		},
+		{
+			"path": "UnboundHandler.ts",
+			"line": 1,
+			"code": "duplicate",
+			"topSign": "methods"
+		}
+	]
+}
