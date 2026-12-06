@@ -5,6 +5,12 @@ All notable changes to `@md-code/entities-uniqueness` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.5] - 2026-12-06
+
+### Changed
+
+- Peer range `eslint` `>=8.40.0` → `>=9.30.0`: ESLint reads the canon folders for this rule, so a consumer config that uses flat-config `basePath` needs `@eslint/config-array` 0.21, i.e. ESLint 9.30 — older versions reject the key with `Unexpected key "basePath" found`.
+
 ## [0.3.4] - 2026-11-30
 
 ### Fixed
