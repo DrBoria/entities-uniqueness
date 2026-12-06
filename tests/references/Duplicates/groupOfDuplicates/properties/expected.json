@@ -3,23 +3,12 @@
 		{
 			"path": "TableCels/BrandCell.tsx",
 			"line": 6,
-			"code": "duplicate",
-			"topSign": "properties"
-		},
-		{
-			"path": "TableCels/NavigationCell.tsx",
-			"line": 5,
-			"code": "duplicate",
-			"topSign": "properties"
-		}
-	],
-	"groups": [
-		{
+			"code": "groupOfDuplicates",
+			"severity": "error",
 			"members": [
-				"Table/index.tsx",
-				"TableCels/BrandCell.tsx",
-				"TableCels/NavigationCell.tsx",
-				"TableCels/TextCell.tsx"
+				{ "name": "HeaderColumn", "path": "Table/index.tsx", "line": 14 },
+				{ "name": "TNavigationCellProps", "path": "TableCels/NavigationCell.tsx", "line": 5 },
+				{ "name": "TextCellProps", "path": "TableCels/TextCell.tsx", "line": 5 }
 			]
 		}
 	]

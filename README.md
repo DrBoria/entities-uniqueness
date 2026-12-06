@@ -47,7 +47,7 @@ workspace root is the directory ESLint runs in.
 | `requireExported`     | `false`                                                          | count only exported entities                                                 |
 | `ignoredMembers`      | `[]`                                                             | member names that never count as evidence (`id`, `onClick`, …)               |
 | `knownDuplicates`     | `[]`                                                             | pairs of globs whose duplication is accepted: `[[globA, globB], ...]`        |
-| `weights`             | `{properties: 0.25, methods: 0.3, signature: 0.2, values: 0, name: 0.15, inheritance: 0.1}` | signal weights                    |
+| `weights`             | `{properties: 0.2, methods: 0.25, signature: 0.2, values: 0.15, name: 0.15, inheritance: 0.05}` | signal weights                    |
 | `thresholds`          | `{error: 0.85, extract: 0.5, warn: 0.35}`                        | confidence cut-offs for the error / warn tiers and the extraction hint       |
 | `tuning`              | (per-matcher numbers, see `config/defaults.ts`)                  | partial overrides of any tuning section                                      |
 | `memory`              | `{budgetMb: 512, chunkFiles: 50}`                                | heap the run plans for, and how many files go into one worker chunk |

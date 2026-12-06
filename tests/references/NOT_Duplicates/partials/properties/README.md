@@ -1,6 +1,6 @@
 # properties / partials
 
-Source: `packages/components/atoms`, run `.artifacts/accept/eu` over
+Source: `packages/components/atoms`, taken from an accept run over
 `packages/components/atoms`.
 
 - `Toggle/index.tsx` — `packages/components/atoms/Toggle/index.tsx` (`interface ToggleProps`)

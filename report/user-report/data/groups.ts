@@ -21,7 +21,7 @@ const memberOf = (place, finding) => ({
 	name: place?.name ?? "—",
 	path: place?.path ?? null,
 	line: place?.line ?? null,
-	confidence: finding.confidence,
+	score: finding.score,
 	tier: finding.tier,
 	side: place?.side ?? SIDE.A,
 });
@@ -71,7 +71,7 @@ const buildGroups = (findings) => {
 
 	const groups = [...components.entries()].map(([root, comp]) => {
 		const members = [...comp.members.values()];
-		const confidences = members.map((m) => m.confidence).filter((c) => Number.isFinite(c));
+		const scores = members.map((m) => m.score).filter((c) => Number.isFinite(c));
 		const name = members.map((m) => m.name).sort()[0] ?? "—";
 
 		return {
@@ -84,17 +84,18 @@ const buildGroups = (findings) => {
 			members,
 			findingIds: comp.findingIds,
 			count: members.length,
-			maxConfidence: confidences.length ? Math.max(...confidences) : null,
-			minConfidence: confidences.length ? Math.min(...confidences) : null,
+			maxScore: scores.length ? Math.max(...scores) : null,
+			minScore: scores.length ? Math.min(...scores) : null,
 			duplicates: members.filter((m) => m.tier === TIER.Error).length,
 		};
 	});
 
-	// A group of one entity is not a group; keep only components with 2+ members.
+	// A group is the same duplicate shape in three or more owners; two owners are
+	// a pair, not a group.
 	return groups
-		.filter((g) => g.count >= 2)
+		.filter((g) => g.count >= 3)
 		.sort(
-			(a, b) => (b.maxConfidence ?? 0) - (a.maxConfidence ?? 0) || b.count - a.count || a.name.localeCompare(b.name),
+			(a, b) => b.count - a.count || (b.minScore ?? 0) - (a.minScore ?? 0) || a.name.localeCompare(b.name),
 		);
 };
 

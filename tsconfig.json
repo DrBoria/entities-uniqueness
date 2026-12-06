@@ -35,7 +35,8 @@
 		"frameworks/**/*.ts",
 		"filter/**/*.ts",
 		"links/**/*.ts",
-		"report/**/*.ts"
+		"report/**/*.ts",
+		"scope/**/*.ts"
 	],
 	"exclude": ["node_modules", "dist", "tests", "reports", "report/user-report/src"]
 }

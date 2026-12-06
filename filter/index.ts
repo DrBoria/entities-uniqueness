@@ -2,54 +2,71 @@
 
 // Applies the filter registry to raw matches.
 //
-// Each filter is either a plain `{ name, test(match) }` (test returns a reason
-// string when the match must be dropped, or null to keep it) or a factory
-// `{ name, makeTest(tuning) }` that produces such a test from the tuning.
-// A match survives only if no filter rejects it.
+// A filter is the user's INTENT expressed as code — a pair that is one
+// declaration twice, a parent and its child, a user and the type it uses, a
+// store and its own generated type, a pair the config declares as a known
+// mirror. None of them looks at the score: a pair below the cut never reaches
+// this module, and a kept pair is never re-scored here.
+//
+// Each filter is `{ name, test(match) }` (test returns a reason string when the
+// match must be dropped, or null to keep it), or `{ name, makeTest(options) }`
+// when it needs the rule's options.
+
+import type { EntityLike } from "@md-code/entities-uniqueness/matcher/types";
 
 import * as dropInheritance from "./inheritance";
 import * as dropUsages from "./usages";
 import * as dropStoreLinked from "./store-linked";
-import * as frameworkResidual from "./framework-residual";
 import * as dropSameSymbol from "./same-symbol";
 import { isKnownDuplicate } from "./known-duplicates";
 
-// C39: two file sets declared in `knownDuplicates: [[globA, globB], ...]` are allowed to
-// mirror each other; the list travels with the filter tuning (index/worker.ts, index/workflow.ts).
-const knownDuplicate = {
+/** What a filter reads: the two sides of a verdict. */
+type FilterMatch = { readonly a: EntityLike; readonly b: EntityLike };
+
+/** The rule options a filter may need. */
+type FilterOptions = { readonly knownDuplicates?: readonly (readonly string[])[] };
+
+/** One filter module: a plain test, or a factory that binds the options. */
+type FilterModule = {
+	readonly name: string;
+	readonly test?: (match: FilterMatch) => string | null;
+	readonly makeTest?: (options: FilterOptions) => (match: FilterMatch) => string | null;
+};
+
+/** Two file sets the config declares as known mirrors excuse each other. */
+const knownDuplicate: FilterModule = {
 	name: "known-duplicate",
-	makeTest: (tuning) => (match) =>
-		isKnownDuplicate(match.a.sourceFile, match.b.sourceFile, (tuning || {}).knownDuplicates)
+	makeTest: (options) => (match) =>
+		isKnownDuplicate(match.a.sourceFile ?? "", match.b.sourceFile ?? "", options.knownDuplicates)
 			? `known-duplicate: ${match.a.sourceFile} ↔ ${match.b.sourceFile}`
 			: null,
 };
 
-const REGISTRY: any[] = [dropInheritance, dropUsages, dropStoreLinked, frameworkResidual, dropSameSymbol, knownDuplicate];
+const REGISTRY: readonly FilterModule[] = [dropInheritance, dropUsages, dropStoreLinked, dropSameSymbol, knownDuplicate];
 
-const applyFilters = (matches, { tuning }: any = {}) => {
-	const tests = REGISTRY.map((f) => ({
-		name: f.name,
-		test: typeof f.makeTest === "function" ? f.makeTest(tuning) : f.test,
+/** Every kept match, and every dropped one with the filter that explained it. */
+const applyFilters = <T extends FilterMatch>(matches: readonly T[], options: FilterOptions = {}) => {
+	const tests = REGISTRY.map((module) => ({
+		name: module.name,
+		test: module.makeTest ? module.makeTest(options) : module.test,
 	}));
-
-	const kept = [];
-	const dropped = [];
-	for (const match of matches || []) {
-		let reason = null;
-		let filter = null;
-		for (const t of tests) {
-			const r = t.test(match);
-			if (r) {
-				reason = r;
-				filter = t.name;
+	const kept: T[] = [];
+	const dropped: (T & { reason: string; filter: string })[] = [];
+	for (const match of matches) {
+		let reason: string | null = null;
+		let filter = "";
+		for (const test of tests) {
+			reason = test.test ? test.test(match) : null;
+			if (reason !== null) {
+				filter = test.name;
 				break;
 			}
 		}
-		if (reason) dropped.push({ ...match, reason, filter });
-		else kept.push(match);
+		if (reason === null) kept.push(match);
+		else dropped.push({ ...match, reason, filter });
 	}
 
 	return { kept, dropped };
 };
 
-export { applyFilters, REGISTRY };
+export { applyFilters, REGISTRY, type FilterMatch, type FilterOptions };

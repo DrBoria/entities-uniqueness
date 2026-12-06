@@ -3,16 +3,16 @@
 // THE LINK TABLE: the flat, printable form of one pair's semantic links — one
 // row per link, in the order the report reads the signals. `linksBySignal` stays
 // the only resolver; this module only projects its answer into the shape the
-// three consumers share: the markdown report (`links …`), the catalog
-// (`matches[].links`) and the page (one ribbon per link).
+// three consumers share: the markdown report (`links …`) and the page (one
+// ribbon per link).
 
 import { SIGNAL_ORDER } from "@md-code/entities-uniqueness/constants";
 import { signalOf } from "@md-code/entities-uniqueness/report/errorTypes/vocabulary/labels";
 
 import type { FactLink, FactLinkEnd } from "./types";
 
-/** One link as the report prints it and the catalog stores it. `signal` is the
- *  report's own word for the group (`Methods`, `Properties`), so the catalog and
+/** One link as the report prints it. `signal` is the
+ *  report's own word for the group (`Methods`, `Properties`), so the page and
  *  the terminal name the same thing. */
 export interface PairLink {
 	readonly signal: string;
@@ -24,7 +24,7 @@ export interface PairLink {
 /** The per-signal answer of `linksBySignal`, keyed by a signal name. */
 export type LinksBySignal = Readonly<Record<string, readonly FactLink[]>>;
 
-/** A pair side as any consumer spells it: a report finding or a catalog match. */
+/** A pair side as any consumer spells it: a report finding or a page record. */
 export interface PairSide {
 	readonly name?: string | null;
 	readonly path?: string | null;

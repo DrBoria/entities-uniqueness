@@ -1,6 +1,6 @@
 # properties / partials
 
-Source: `packages/components/molecules`, run `.artifacts/accept/eu` over
+Source: `packages/components/molecules`, taken from an accept run over
 `packages/components/molecules`.
 
 - `Badge/index.tsx` — `packages/components/molecules/Badge/index.tsx:8` (`interface BadgeProps`)

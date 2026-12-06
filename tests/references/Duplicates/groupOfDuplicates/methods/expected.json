@@ -3,35 +3,12 @@
 		{
 			"path": "FileNode.ts",
 			"line": 21,
-			"code": "duplicate",
-			"topSign": "methods"
-		},
-		{
-			"path": "LeafTreeItemNode.ts",
-			"line": 7,
-			"code": "duplicate",
-			"topSign": "methods"
-		},
-		{
-			"path": "MatchNode.ts",
-			"line": 19,
-			"code": "duplicate",
-			"topSign": "methods"
-		},
-		{
-			"path": "WorkspaceFolderNode.ts",
-			"line": 16,
-			"code": "duplicate",
-			"topSign": "methods"
-		}
-	],
-	"groups": [
-		{
+			"code": "groupOfDuplicates",
+			"severity": "error",
 			"members": [
-				"FileNode.ts",
-				"LeafTreeItemNode.ts",
-				"MatchNode.ts",
-				"WorkspaceFolderNode.ts"
+				{ "name": "LeafTreeItemNode", "path": "LeafTreeItemNode.ts", "line": 7 },
+				{ "name": "MatchNode", "path": "MatchNode.ts", "line": 19 },
+				{ "name": "WorkspaceFolderNode", "path": "WorkspaceFolderNode.ts", "line": 16 }
 			]
 		}
 	]

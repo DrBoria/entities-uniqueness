@@ -101,9 +101,27 @@ const KIND_TILES = Object.freeze([
 ]);
 
 const TIER_LABEL = {
-	[TIER.Error]: "Errors (confidence ≥ error threshold)",
-	[TIER.Warn]: "Warnings (warn ≤ confidence < error)",
+	[TIER.Error]: "Errors (score ≥ error threshold)",
+	[TIER.Warn]: "Warnings (warn ≤ score < error)",
 	none: "Below every threshold",
+};
+
+// The words the verdict panel prints for the scoring model: a category and a
+// rule id in the engine, a human caption on the page.
+const CATEGORY_LABEL: Readonly<Record<string, string>> = Object.freeze({
+	properties: "Properties",
+	methods: "Methods",
+	signature: "Signature",
+	values: "Values",
+	inheritance: "Inheritance",
+});
+
+/** `structure.ifStatement` → `If statement`: the last id segment, worded. */
+const ruleLabel = (id: string): string => {
+	const last = id.slice(id.lastIndexOf(".") + 1);
+	const words = last.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase();
+
+	return words.length === 0 ? id : words.charAt(0).toUpperCase() + words.slice(1);
 };
 
 export {
@@ -119,4 +137,6 @@ export {
 	severityBadge,
 	KIND_TILES,
 	TIER_LABEL,
+	CATEGORY_LABEL,
+	ruleLabel,
 };

@@ -60,7 +60,11 @@ export interface FindingsModel {
 }
 
 const kindOf = (value: string | null): FindingKind =>
-	value === "group" ? "group" : value === "partial" ? "partial" : "duplicate";
+	value === "group" || value === "groupOfDuplicates"
+		? "group"
+		: value === "partial" || value === "duplicatedPart"
+			? "partial"
+			: "duplicate";
 
 const tierOf = (value: string | null): FindingTier => (value === "warning" ? "warning" : "error");
 
@@ -83,7 +87,8 @@ export const createFindings = (report: ReportPage): FindingsModel => {
 		b: textOf(await node.getAttribute("data-b")),
 		kind: kindOf(await node.getAttribute("data-kind")),
 		tier: tierOf(await node.getAttribute("data-tier")),
-		confidence: textOf(await node.getAttribute("data-confidence")),
+		// The page prints the run's final score; the row carries it as `data-score`.
+		confidence: textOf(await node.getAttribute("data-score")),
 		topSignal: optionalText(await node.getAttribute("data-top-signal")),
 		groupId: optionalText(await node.getAttribute("data-group-id")),
 		members: optionalNumber(await node.getAttribute("data-members")),
@@ -170,8 +175,9 @@ export const createFindings = (report: ReportPage): FindingsModel => {
 		cell: async (row, column) => {
 			const node = await rowNode(row.a, row.b);
 			if (node === null) throw new Error(`findings: no row for ${row.a} / ${row.b}`);
+			const testId = column === "confidence" ? "cell-score" : `cell-${column}`;
 
-			return (await node.locator(testIdSelector(`cell-${column}`)).innerText()).trim();
+			return (await node.locator(testIdSelector(testId)).innerText()).trim();
 		},
 		rowAttribute: async (row, name) => {
 			const node = await rowNode(row.a, row.b);

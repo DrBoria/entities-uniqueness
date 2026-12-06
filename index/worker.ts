@@ -4,6 +4,7 @@
 // (index/workflow.ts) and answers from the database it leaves behind.
 
 import * as path from "node:path";
+import { createRequire } from "node:module";
 
 // The graph is built with the plain TypeScript package, the same one `node/imports`
 // resolves: ts-morph carries its own copy, and SyntaxKind values differ between them.
@@ -12,30 +13,40 @@ import * as ts from "typescript";
 import { chunkRanges } from "@md-code/utils/parallelism";
 import { heapBudget, memoryWatch } from "@md-code/utils/process";
 import { readSource, relPosix, walk } from "@md-code/utils/fs";
-import { hashJson, type DigestFn, type Json } from "@md-code/utils/hash";
+import { hashJson } from "@md-code/utils/hash";
+import type { DigestFn, Json } from "@md-code/utils/hash";
 import { digest, hashSnapshot } from "@md-code/utils/hash/node";
 import { compilerOptionsOf, resolveImports, scanModule } from "@md-code/utils/import-graph";
 import { createProfiler } from "@md-code/utils/profiler";
 import { closeQuiet, stmt, tx as transaction } from "@md-code/utils/index";
 import { workerEntry } from "@md-code/utils/chain/node";
 
-import { DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
-import { GROUP_MIN_MEMBERS, CODE_SKIP_DIRS, HASH_CHARS, IMPORTS_VERSION, KIND, PROFILE_TABLE, STATE, TOOL } from "@md-code/entities-uniqueness/constants";
-import { decideFacts, dedupPairs } from "@md-code/entities-uniqueness/decision-maker";
+import { DEFAULT_SEVERITY, DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
+import { CODE, DIST_EXTENSIONS, HASH_CHARS, IMPORTS_VERSION, KIND, PAGE_KIND, RECORD_VERSION, STATE, TOOL, pageKindOf, recordVersionOf } from "@md-code/entities-uniqueness/constants";
+import { dedupPairs } from "@md-code/entities-uniqueness/decision-maker";
+import type { Match } from "@md-code/entities-uniqueness/decision-maker";
 import { applyFilters } from "@md-code/entities-uniqueness/filter/index";
-import { eslintProbeOf, indexFiles } from "@md-code/entities-uniqueness/index/corpus";
+import * as pkg from "@md-code/entities-uniqueness/package.json";
 import { RULE_ID, findingsOf, flatten, pairRows } from "@md-code/entities-uniqueness/report/findings";
+import { groupConnectionsOf, groupMessageOf } from "@md-code/entities-uniqueness/report/group-message";
 import { groupOfDuplicates, groupRecords } from "@md-code/entities-uniqueness/report/groups";
+import { planGroup } from "@md-code/entities-uniqueness/report/user-report/data/group-plan";
+import type { GroupPlan, PlanFinding } from "@md-code/entities-uniqueness/report/user-report/data/group-plan";
 import { releaseFile, setTsConfig, withComponent } from "@md-code/entities-uniqueness/normalizer/index";
 import { collectPairFacts } from "@md-code/entities-uniqueness/links/index";
-import { indexScope, indexSummary } from "@md-code/entities-uniqueness/report/notices";
-import { say, terminalSummary, writeReports } from "@md-code/entities-uniqueness/report/write";
+import { pairKeyOf } from "@md-code/entities-uniqueness/links/table";
+import { canonNamesNoFile, scopeMatchesNothing } from "@md-code/entities-uniqueness/report/notices";
+import { writeReport } from "@md-code/entities-uniqueness/report/write";
+import { folderEntriesOf, lintedFiles } from "@md-code/entities-uniqueness/scope/index";
+import { scopeOf } from "@md-code/entities-uniqueness/scope/rules";
 
 import { pairsToCompare, signRowsOf } from "./signs";
-import { claimBuild, comparePairs, corpusOf, entityRecords, resolveOptions } from "./workflow";
+import { claimBuild } from "./builder";
+import { comparePairs, corpusOf, entityRecords, fingerprintOf, pairInputs, resolveOptions } from "./workflow";
+import { storedReport } from "./warm";
 import {
 	allFacts, allSignKeys, clearFindings, clearGroups, clearPairs, clearStale, componentsOf, diffManifest, dropFacts,
-	getMeta, getState, open, openImports, pathsOf, putFacts, putFindings, putGroups, putPairs, setHeartbeat,
+	getMeta, getState, markAllStale, open, openImports, pathsOf, putFacts, putFindings, putGroups, putPairs, setHeartbeat,
 	setMeta, setProgress, setState, signRows, syncImports, writeSigns,
 } from "./store";
 
@@ -44,6 +55,39 @@ const nameHashOf = (entities) => digest([...new Set(entities.flatMap((e) => (e.m
 
 /** One stored table's row count: the numbers a build reports, without reading a row. */
 const rowsIn = (db, table) => Number(stmt(db, `SELECT COUNT(*) AS n FROM ${table}`).get()?.n ?? 0);
+
+/** `path#name` split at the last `#`: the two parts a page place names. */
+const splitId = (id: string): { path: string; name: string } => {
+	const at = id.lastIndexOf("#");
+
+	return at < 0 ? { path: id, name: "" } : { path: id.slice(0, at), name: id.slice(at + 1) };
+};
+
+/** The page's own identity of one pair finding — the key the page's plan folds. */
+const pagePairIdOf = (match: Match): string =>
+	`${CODE.Duplicate}:${match.a.sourceFile ?? ""}#${match.a.name ?? ""}=>${match.b.sourceFile ?? ""}#${match.b.name ?? ""}`;
+
+/** The findings a plan reads: the same fields the page builds from its pair rows. */
+const planFindingsOf = (matches: readonly Match[]): PlanFinding[] =>
+	matches.map((match) => ({
+		id: pagePairIdOf(match),
+		kind: pageKindOf(match.kind) ?? PAGE_KIND.Duplicate,
+		...(match.tier === null ? {} : { tier: match.tier }),
+		score: match.decision.score,
+		left: { path: match.a.sourceFile, name: match.a.name },
+		right: { path: match.b.sourceFile, name: match.b.name },
+	}));
+
+/** The line each entity id sits at, so a group can place its members. */
+const entityLinesOf = (matches: readonly Match[]): Map<string, number> => {
+	const lines = new Map<string, number>();
+	for (const match of matches) {
+		if (typeof match.a.id === "string") lines.set(match.a.id, match.a.line ?? 1);
+		if (typeof match.b.id === "string") lines.set(match.b.id, match.b.line ?? 1);
+	}
+
+	return lines;
+};
 
 /** The walk a code hash applies: a directory in, the files it lists out. */
 type CodeWalk = (dir: string, options: { exts: readonly string[]; ignoreDirs: readonly string[] }) => string[];
@@ -94,15 +138,25 @@ const toolFingerprint = (args: ToolFingerprintArgs): string =>
 		chars: args.chars,
 	})}`;
 
+// The tool's OWN build output — the folder `tsc` and the report bundler emit into.
+// It is resolved from this package's manifest, never guessed from the cwd, and the
+// hash is limited to the two extensions in `DIST_EXTENSIONS`; nothing here describes the
+// linted project's files.
+const DIST_DIR = path.resolve(
+	path.dirname(createRequire(__filename).resolve("@md-code/entities-uniqueness/package.json")),
+	"dist",
+);
+
 // The graph is stale for the same reasons the index is: the code that scans, the
 // tsconfig that resolves, or any file of the scope. Stats are enough — a file whose
 // mtime and size did not move has the same imports.
 const importsFingerprint = (o, entries) =>
 	toolFingerprint({
-		version: String(IMPORTS_VERSION),
+		version: `${IMPORTS_VERSION}:${pkg.version}`,
 		options: { tool: TOOL, tsconfig: o.tsconfig, scope: entries.map((entry) => [entry.path, Math.round(entry.mtimeMs), entry.size]) },
-		codeDirs: [path.resolve(__dirname, "..")],
-		skipDirs: CODE_SKIP_DIRS,
+		codeDirs: [DIST_DIR],
+		exts: DIST_EXTENSIONS,
+		skipDirs: [],
 		walk,
 		platform: process.platform,
 		chars: HASH_CHARS,
@@ -173,10 +227,13 @@ const runPhases = async (db, o, beat) => {
 	const profiler = createProfiler({ enabled: o.profile });
 	// The shared watchdog measures; the sentence a crossed step is reported in is
 	// this tool's own.
-	const budgetMb = heapBudget(o.memory.budgetMb);
+	heapBudget(o.memory.budgetMb);
 	const watch = memoryWatch(o.memory.budgetMb, DEFAULTS.memoryWatchSteps);
-	const noteMemory = (phase: string): void => {
-		for (const step of watch.note()) process.stderr.write(`${TOOL}: ${Math.round(step * 100)} % of ${budgetMb} MB · phase ${phase}\n`);
+	const noteMemory = (_phase: string): void => {
+		for (const _step of watch.note()) {
+			// The watchdog only measures: the rule's streams carry ESLint's output and
+			// nothing else, so a crossed step is not printed here.
+		}
 	};
 	// What the last build left behind, before this one marks the index as building.
 	const prior = getState(db);
@@ -186,24 +243,47 @@ const runPhases = async (db, o, beat) => {
 	setState(db, STATE.Building);
 	setProgress(db, { stage: "scope", done: 0, total: 0 });
 	try {
-		// index files: the index owns exactly the files ESLint lints
-		const probe = await eslintProbeOf(o.root);
-		const entries = (await indexFiles({ cwd: o.root, probe, rule: RULE_ID })).slice().sort((a, b) => a.path.localeCompare(b.path));
+		// index files: the files ESLint lints for this rule, plus every configured
+		// `entitiesFolder` — a folder may sit outside the lint root, and its own
+		// config decides what it holds. `lintFiles` runs once per build.
+		const linted = await lintedFiles({ cwd: o.root });
+		const folders = await folderEntriesOf({ cwd: o.root, folders: o.canonFolders, linted });
+		if (folders.missing.length > 0) throw new Error(canonNamesNoFile(folders.missing, "entitiesFolder"));
+		const byPath = new Map<string, (typeof folders.entries)[number]>();
+		const scoped = await scopeOf({ cwd: o.root, ruleId: RULE_ID, linted });
+		// The files ESLint hands this rule: only these can carry a message.
+		const reportable = new Set(scoped.map((entry) => entry.path));
+		for (const entry of scoped) byPath.set(entry.path, entry);
+		for (const entry of folders.entries) byPath.set(entry.path, entry);
+		const entries = [...byPath.values()].sort((a, b) => a.path.localeCompare(b.path));
+		// A RULE THAT IS ON AND A PROJECT ESLINT LISTS NOTHING FOR IS A CONFIG ERROR,
+		// not a clean workspace: the index would be empty, every file would read as
+		// "no duplicates", and the user could not tell the two apart.
+		if (entries.length === 0) throw new Error(scopeMatchesNothing(o.root));
+		// AN INDEX WRITTEN UNDER ANOTHER RECORD SHAPE IS OBSOLETE WHOLE: every stored
+		// fact came from a record this build does not produce, so the manifest must call
+		// every file dirty even though no source changed. A change of OPTIONS alone keeps
+		// the record version, so it does not mark anything.
+		if (recordVersionOf(getMeta(db, "fingerprint")) !== String(RECORD_VERSION)) markAllStale(db);
 		const { added, stale, removed } = diffManifest(db, entries);
-		// NOTHING CHANGED AND THE LAST BUILD FINISHED: the pairs and findings of that
-		// build are still the answer, so the worker answers at once instead of parsing
-		// the same corpus again. The diff has just run, so a changed or deleted file is
-		// never behind this gate.
+		const fingerprint = fingerprintOf(o, entries);
+		// NOTHING CHANGED, THE LAST BUILD FINISHED AND THIS TOOL BUILT THAT INDEX: the
+		// pairs and findings are still the answer, so the worker answers at once
+		// instead of parsing the same corpus again. The diff has just run, so a changed
+		// or deleted file is never behind this gate, and the fingerprint keeps a rebuilt
+		// tool from serving rows an older build wrote.
 		if (added.length === 0 && stale.length === 0 && removed.length === 0 && prior === STATE.Ready) {
 			const { entities } = corpusOf(allFacts(db));
-			if (getMeta(db, "namesHash") === nameHashOf(entities)) {
+			if (getMeta(db, "fingerprint") === fingerprint && getMeta(db, "namesHash") === nameHashOf(entities)) {
+				// THE PAGE IS WRITTEN ON EVERY RUN, warm or not: an `overviewPath` a reader
+				// configured is a demand, not a side effect of a rebuild.
+				writeReport({ root: o.root, overviewPath: o.overviewPath }, storedReport(db, o));
 				transaction(db, () => {
 					setState(db, STATE.Ready);
 					setHeartbeat(db, Date.now());
 					setProgress(db, { stage: STATE.Ready, done: entries.length, total: entries.length });
 				});
 				beat(entries.length, entries.length, STATE.Ready);
-				if (o.progress) say(indexScope(entries.length, 0));
 
 				return { files: entries.length, entities: entities.length, pairs: rowsIn(db, "eu_pairs"), findings: rowsIn(db, "eu_findings"), ms: Date.now() - started };
 			}
@@ -212,7 +292,6 @@ const runPhases = async (db, o, beat) => {
 		const total = todo.length;
 		setProgress(db, { stage: "normalize", done: 0, total });
 		beat(0, Math.max(1, total), "normalize");
-		if (o.progress) say(indexScope(entries.length, total));
 		// the explicit tsconfig override, before anything asks the program a question
 		setTsConfig(o.tsconfig);
 		// imports: the graph decides which files parse together, and in what order
@@ -246,7 +325,7 @@ const runPhases = async (db, o, beat) => {
 
 							return;
 						}
-						const entities = entityRecords(abs, rel, o.engine);
+							const entities = entityRecords(abs, rel, o);
 						pending.push({ path: rel, mtimeMs: source.mtimeMs, size: source.size, fingerprint: digest(JSON.stringify(entities), HASH_CHARS), blob: JSON.stringify(entities) });
 						meter.files(1);
 						meter.mbRead(source.size / (1024 * 1024));
@@ -296,69 +375,108 @@ const runPhases = async (db, o, beat) => {
 			return all;
 		});
 		setProgress(db, { stage: "compare", done: 0, total: Math.max(1, entities.length) });
-		const toCompare = pairsToCompare(entities, rows, o);
+		const toCompare = pairsToCompare(entities, rows, pairInputs(o));
 		const matches = profiler.phase("match", () => comparePairs(entities, toCompare, o));
 		noteMemory("compare");
-		// filter, facts: the catalog's view of the same verdicts
-		const { kept } = applyFilters(matches, { tuning: { ...(o.tuning.filters || {}), knownDuplicates: o.knownDuplicates } });
+		// filter: what the user's own config keeps out of the report
+		const { kept } = applyFilters(matches, { knownDuplicates: o.knownDuplicates });
 		const verdicts = dedupPairs(kept);
-		const facts = decideFacts(toCompare, { weights: o.weights, thresholds: o.thresholds, tuning: o.tuning, ignoredMembers: o.ignoredMembers });
-		const findings = findingsOf(flatten(verdicts));
-		const pairs = verdicts;
-		const result = {
-			files: entries.length, entityCount: entities.length, entities, matches: pairs, dropped: [],
-			pairsToCompare: toCompare, facts,
-			weights: o.weights, thresholds: o.thresholds, tuning: o.tuning, ignoredMembers: o.ignoredMembers, verbose: o.verbose,
-		};
-		transaction(db, () => {
-			clearPairs(db);
-			putPairs(db, pairRows(verdicts));
-			clearFindings(db);
-			putFindings(db, findings);
-		});
-		// report: the groups of duplicates are a fold of the pairs just stored, so they
-		// are built and written in the same phase as the artifacts that show them
-		// links: ONE resolution per pair, before any artifact exists — the markdown
-		// report prints this table, the catalog stores it and the page draws it, so
-		// the three can never disagree about which lines are connected.
+		// A GROUP is several entities that FULLY duplicate each other: the fold runs
+		// over the duplicate pairs only (a partial is not a copy of anything) and
+		// keeps components of `groupMinMembers` or more — a two-member component is
+		// just the pair it already is, reported as a duplicate finding.
+		const groupList = groupOfDuplicates(
+			verdicts
+				.filter((match) => match.kind === KIND.Duplicate)
+				.map((match) => ({ a: match.a.id, b: match.b.id, confidence: match.decision.confidence, tier: match.tier })),
+			o.thresholds.warn,
+			o.groupMinMembers,
+		);
+		// THE PAGE DRAWS THE PAIRS THE LINTER CAN REPORT: a copy ESLint never visits
+		// has no message, so the page must not draw it or store it. The plan below
+		// reads THIS list, so the rule and the page fold exactly the same pairs.
+		const pageMatches = verdicts.filter((match) => reportable.has(String(match.a.sourceFile ?? "")));
+		// THE PAGE'S OWN PLAN says which pairs a group folds and which pair its
+		// sentence describes; the rule reads the same plan, so the two cannot drift.
+		const planFindings = planFindingsOf(pageMatches);
+		const lines = entityLinesOf(pageMatches);
+		// A MESSAGE NEEDS A FILE ESLINT VISITS: the group's one message is filed at its
+		// anchor when the linter visits it, else at the first tab that is. A group with
+		// no such member has nowhere to print, so it is not stored or drawn.
+		const placed: { group: (typeof groupList)[number]; plan: GroupPlan; place: string }[] = [];
+		for (const group of groupList) {
+			const plan = planGroup({ members: group.members, canonical: group.canonical }, planFindings);
+			if (plan === null) continue;
+			// A GROUP PRINTS AT ITS ANCHOR WHEN ESLINT VISITS IT, ELSE AT THE FIRST
+			// MEMBER IT DOES VISIT. The canonical side of a group may sit outside the
+			// lint root; the group still owes one message in a copy's section.
+			const place = [plan.anchor, ...plan.tabs.map((tab) => tab.member)].find((member) => reportable.has(splitId(member).path));
+			if (place !== undefined) placed.push({ group, plan, place });
+		}
+		const plans = placed.map((entry) => entry.plan);
+		const keptGroups = placed.map((entry) => entry.group);
+		const folded = new Set(plans.flatMap((plan) => plan.foldedIds));
+		// A member of a group is drawn by the group row: every finding filed at that
+		// declaration is folded, whatever its kind — a member is not a row of its own.
+		const foldedMembers = new Set(plans.flatMap((plan) => [plan.anchor, ...plan.tabs.map((tab) => tab.member)]));
+		// THE LANES ARE RESOLVED ONCE, BEFORE THE MESSAGE: the rule's group text and
+		// the page's ribbons read the very same `linksBySignal` answer.
 		const pairFacts = profiler.phase("links", () =>
 			collectPairFacts({
 				root: o.root,
-				matches: verdicts,
+				matches: pageMatches,
 				entities,
 				ignoredMembers: o.ignoredMembers,
-				tuning: o.tuning,
+				tuning: {},
+				scoring: o.scoring,
 			}),
 		);
-		const finished = { ...result, groupsOfDuplicates: [], pairFacts };
+		const groupRows = placed.map(({ plan, place }) => {
+			const sources = plan.tabs.flatMap((tab) => {
+				const match = pageMatches.find((entry) => pagePairIdOf(entry) === tab.pairId);
+				if (match === undefined) return [];
+				const facts = pairFacts.get(pairKeyOf(match.a, match.b));
+				if (facts === undefined) return [];
+
+				return [{ leftPath: String(match.a.sourceFile ?? ""), rightPath: String(match.b.sourceFile ?? ""), links: facts.links }];
+			});
+			const message = groupMessageOf({ connections: groupConnectionsOf(sources) });
+			const at = splitId(place);
+			const line = lines.get(place) ?? 1;
+
+			return { path: at.path, line, column: 1, endLine: line, endColumn: 1, severity: DEFAULT_SEVERITY, rule: RULE_ID, kind: CODE.GroupOfDuplicates, message };
+		});
+		// A PAIR FOLDED INTO A GROUP PRINTS NOTHING: the group row is its only row.
+		const findings = [
+			...findingsOf(flatten(pageMatches.filter((match) => !folded.has(pagePairIdOf(match)) && !foldedMembers.has(match.a.id)))),
+			...groupRows,
+		];
+		const result = {
+			files: entries.length, entityCount: entities.length, entities, matches: pageMatches, dropped: [],
+			pairsToCompare: toCompare,
+			weights: o.weights, thresholds: o.thresholds, ignoredMembers: o.ignoredMembers, verbose: false,
+		};
+		transaction(db, () => {
+			clearPairs(db);
+			putPairs(db, pairRows(pageMatches));
+			clearFindings(db);
+			putFindings(db, findings);
+		});
+		const finished = { ...result, groupsOfDuplicates: keptGroups, pairFacts };
 		const written = profiler.phase("report", () => {
-			// A GROUP is several entities that FULLY duplicate each other: the fold runs
-			// over the duplicate pairs only (a partial is not a copy of anything) and
-			// keeps components of three or more files — a two-member component is just
-			// the pair it already is, reported as a duplicate finding.
-			const groups = groupOfDuplicates(
-				verdicts
-					.filter((match) => match.kind === KIND.Duplicate)
-					.map((match) => ({ a: match.a.id, b: match.b.id, confidence: match.decision.confidence, tier: match.tier })),
-				o.thresholds.warn,
-			).filter((group) => group.members.length >= GROUP_MIN_MEMBERS);
-			finished.groupsOfDuplicates = groups;
 			transaction(db, () => {
 				clearGroups(db);
-				putGroups(db, groupRecords(groups));
+				putGroups(db, groupRecords(keptGroups));
 			});
 
-			return writeReports(
-				{ root: o.root, out: o.catalogFile, overview: o.overview, pairs: o.pairs, verbose: o.verbose, ignoredMembers: o.ignoredMembers, tuning: o.tuning, weights: o.weights, thresholds: o.thresholds },
-				finished,
-			);
+			return writeReport({ root: o.root, overviewPath: o.overviewPath }, finished);
 		});
-		if (o.progress) say(indexSummary(terminalSummary({ root: o.root, verbose: o.verbose, ignoredMembers: o.ignoredMembers, tuning: o.tuning }, finished, written)));
+		void written;
 		// done: one transaction, so the ready state never means half data
 		transaction(db, () => {
 			setMeta(db, "builtAt", String(Date.now()));
 			setMeta(db, "files", String(entries.length));
-				setMeta(db, "fingerprint", toolFingerprint({ version: "1", options: { tuning: o.tuning, ignoredMembers: o.ignoredMembers, exportPath: o.catalogFile }, codeDirs: [path.resolve(__dirname, "..")], skipDirs: CODE_SKIP_DIRS, walk, platform: process.platform, chars: HASH_CHARS, digest, hashSnapshot }));
+			setMeta(db, "fingerprint", fingerprint);
 			setMeta(db, "profile", JSON.stringify(profiler.rows()));
 			setMeta(db, "message", "");
 			setState(db, STATE.Ready);
@@ -366,7 +484,6 @@ const runPhases = async (db, o, beat) => {
 			setProgress(db, { stage: STATE.Ready, done: entries.length, total: entries.length });
 		});
 		beat(Math.max(1, total), Math.max(1, total), STATE.Ready);
-		if (o.profile) say(profiler.render(PROFILE_TABLE));
 
 		return { files: entries.length, entities: entities.length, pairs: verdicts.length, findings: findings.length, ms: Date.now() - started };
 	} catch (err) {
@@ -394,4 +511,4 @@ const build = (raw, beat) => {
 export { build };
 export type BuildOptions = Parameters<typeof build>[0];
 
-workerEntry((data, beat) => build(data, beat));
+workerEntry((data, beat) => build(data, beat), TOOL);

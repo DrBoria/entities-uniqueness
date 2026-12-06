@@ -2,27 +2,34 @@
 
 // Findings, kind partial: a shape that cannot be extracted yet — the page names
 // the shape on the left and the entity it is part of on the right, with the
-// confidence the run measured for the very same pair.
+// confidence the eslint message states for the very same pair.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFindings } from "@md-code/entities-uniqueness/tests/Model/findings";
 import { createFindingsPart } from "@md-code/entities-uniqueness/tests/Model/findings-part";
 import { createPairPanel } from "@md-code/entities-uniqueness/tests/Model/pair-panel";
 import { createSummary } from "@md-code/entities-uniqueness/tests/Model/summary";
-import { openReport, type ReportFixture } from "./fixture";
+import { openReport, type MessageFinding, type ReportFixture } from "./fixture";
 
 const SHEET = "Duplicates/groupOfDuplicates/properties";
 
-type Side = { path?: string; sourceFile?: string; name?: string };
-type CatalogMatch = { kind?: string; confidence?: number; a?: Side; b?: Side };
+/** The name a side ends with: `path#line#Name` → `Name`. */
+const nameOfSide = (side: string): string => side.slice(side.lastIndexOf("#") + 1);
 
-const partialMatches = (catalog: unknown): CatalogMatch[] =>
-	((catalog as { matches?: CatalogMatch[] } | null)?.matches ?? []).filter((match) => match.kind === "partial");
+/** The strongest partial the eslint messages state. */
+const strongestPartial = (findings: readonly MessageFinding[]): MessageFinding | undefined =>
+	[...findings].filter((finding) => finding.kind === "duplicatedPart").sort((a, b) => b.confidence - a.confidence)[0];
 
-const idOf = (side: Side | undefined): string => `${side?.path ?? side?.sourceFile ?? ""}#${side?.name ?? ""}`;
+/** One row of the page whose two sides are the finding's two sides. */
+const rowOf = async (
+	findings: ReturnType<typeof createFindings>,
+	finding: MessageFinding | undefined,
+): Promise<Awaited<ReturnType<ReturnType<typeof createFindings>["row"]>> | null> => {
+	if (finding === undefined) return null;
+	const rows = await findings.rowsOfKind("partial");
 
-const strongestPartial = (catalog: unknown): CatalogMatch | undefined =>
-	[...partialMatches(catalog)].sort((left, right) => (right.confidence ?? 0) - (left.confidence ?? 0))[0];
+	return rows.find((row) => row.a === finding.a && nameOfSide(row.b) === finding.b) ?? null;
+};
 
 describe("findings, partial", () => {
 	let fixture: ReportFixture;
@@ -41,38 +48,30 @@ describe("findings, partial", () => {
 		await fixture?.close();
 	});
 
-	it("shows the partial the catalog states, at the printed confidence", async () => {
-		const strongest = strongestPartial(fixture.run.catalog);
+	it("shows the partial the eslint message states, at the printed confidence", async () => {
+		const strongest = strongestPartial(fixture.findings);
 		expect(strongest).toBeDefined();
 		if (strongest === undefined) return;
-		const id = idOf(strongest.a);
-		const against = idOf(strongest.b);
-		const confidence = (strongest.confidence ?? 0).toFixed(2);
 
 		await fixture.page.openTab("findings");
 		await findings.openKind("partial");
 		const rows = await findings.rowsOfKind("partial");
 		expect(rows.length).toBeGreaterThan(0);
-		const row = await findings.row(id, against);
+		const row = await rowOf(findings, strongest);
 
-		expect(row, `${id} → ${against} is not a row`).not.toBeNull();
+		expect(row, `${strongest.a} → ${strongest.b} is not a row`).not.toBeNull();
 		expect(row?.kind).toBe("partial");
 		expect(row?.tier).toBe("warning");
-		expect(row?.confidence).toBe(confidence);
+		expect(row?.confidence).toBe(strongest.confidence.toFixed(2));
 	});
 
 	it("repeats the CLI message and the CLI block for the partial", async () => {
-		const strongest = strongestPartial(fixture.run.catalog);
+		const strongest = strongestPartial(fixture.findings);
 		expect(strongest).toBeDefined();
 		if (strongest === undefined) return;
-		// The same pair in the report the terminal printed: it is filed as a PARTIAL.
-		const printed = fixture.report.findings.find(
-			(finding) => finding.a === idOf(strongest.a) && finding.b === idOf(strongest.b),
-		);
-		expect(printed).toBeDefined();
 
 		await fixture.page.openTab("findings");
-		const row = await findings.row(idOf(strongest.a), idOf(strongest.b));
+		const row = await rowOf(findings, strongest);
 		expect(row).not.toBeNull();
 		if (row === null) return;
 		await findings.clickRow(row.a, row.b);
@@ -81,7 +80,7 @@ describe("findings, partial", () => {
 		// The panel states the verdict sentence the terminal prints for this pair.
 		expect(message).toContain("share a large part");
 		expect(fixture.run.stderr).toContain(message);
-		expect(printed?.kind).toBe("partial");
+		expect(strongest.kind).toBe("duplicatedPart");
 
 		const cli = await pair.cliText();
 		// The block is the pair's own CLI text: id, verdict line, scores and the fix.
@@ -93,11 +92,11 @@ describe("findings, partial", () => {
 
 	it("says a partial is a PART of its target, not a weak duplicate", async () => {
 		expect(fixture.run.stderr).toContain("share a large part");
-		const strongest = strongestPartial(fixture.run.catalog);
+		const strongest = strongestPartial(fixture.findings);
 		expect(strongest).toBeDefined();
 		if (strongest === undefined) return;
 		await fixture.page.openTab("findings");
-		const row = await findings.row(idOf(strongest.a), idOf(strongest.b));
+		const row = await rowOf(findings, strongest);
 		expect(row).not.toBeNull();
 		if (row === null) return;
 		const rowCount = await findings.rowCount();

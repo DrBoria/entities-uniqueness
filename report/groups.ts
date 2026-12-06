@@ -24,7 +24,7 @@
 // noise, and a chain of noise pairs would otherwise glue unrelated entities into
 // one mega group through sheer length.
 
-import { createUnionFind } from "@md-code/utils/algos";
+import { groupsOf } from "@md-code/utils/algos";
 
 import { DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
 import type { GroupSuggestion } from "@md-code/entities-uniqueness/constants";
@@ -40,18 +40,11 @@ type GroupOfDuplicates = {
 	suggestion: GroupSuggestion | null;
 };
 
-/** The members of one component, in name order, and the pairs that joined them. */
-const componentOf = (pairs: GroupPair[]): { members: string[]; pairs: GroupPair[] } => {
-	const members = [...new Set(pairs.flatMap((pair) => [pair.a, pair.b]))].sort();
-
-	return { members, pairs };
-};
-
 /**
  * The canonical member: the strict maximum of partners inside the group, or null
  * when two members share the maximum (or there is only one edge to share).
  */
-const canonicalOf = (members: string[], pairs: GroupPair[]): string | null => {
+const canonicalOf = (members: readonly string[], pairs: readonly GroupPair[]): string | null => {
 	const partners = new Map<string, number>(members.map((member) => [member, 0]));
 	for (const pair of pairs) {
 		partners.set(pair.a, (partners.get(pair.a) ?? 0) + 1);
@@ -64,41 +57,34 @@ const canonicalOf = (members: string[], pairs: GroupPair[]): string | null => {
 };
 
 /** The verdict for a group: a canonical member is kept, none means extract. */
-const suggestionOf = (members: string[], canonical: string | null): GroupSuggestion | null => {
+const suggestionOf = (members: readonly string[], canonical: string | null): GroupSuggestion | null => {
 	if (members.length < 2) return null;
 
 	return canonical === null ? "extract" : "keep";
 };
 
 /**
- * THE GROUPS: `union` over the pairs at or above `floor` (the warn cut by
- * default), one group per connected component, canonical and suggestion included.
- * Sorted by size, then by first member, so the report is stable across runs.
+ * THE GROUPS: the shared component rule over the pairs at or above `floor` (the
+ * warn cut by default), keeping the components of at least `minMembers` members.
+ * The shared function owns WHAT a group is (connected members, largest first);
+ * this file still owns the canonical — the strict hub of the group, or none when
+ * two members share the maximum — and the suggestion that follows from it.
  */
-const groupOfDuplicates = (pairs: readonly GroupPair[], floor: number = DEFAULTS.thresholds.warn): GroupOfDuplicates[] => {
+const groupOfDuplicates = (
+	pairs: readonly GroupPair[],
+	floor: number = DEFAULTS.thresholds.warn,
+	minMembers: number = DEFAULTS.groupMinMembers,
+): GroupOfDuplicates[] => {
 	const kept = (pairs || []).filter((pair) => (pair.confidence || 0) >= floor);
-	const idOf = new Map<string, number>();
-	for (const pair of kept) {
-		for (const name of [pair.a, pair.b]) if (!idOf.has(name)) idOf.set(name, idOf.size);
-	}
-	const uf = createUnionFind(idOf.size);
-	for (const pair of kept) uf.union(idOf.get(pair.a) ?? 0, idOf.get(pair.b) ?? 0);
-	const byRoot = new Map<number, GroupPair[]>();
-	for (const pair of kept) {
-		const root = uf.find(idOf.get(pair.a) ?? 0);
-		const group = byRoot.get(root);
-		if (group) group.push(pair);
-		else byRoot.set(root, [pair]);
-	}
+	const edges = kept.map((pair) => ({ a: pair.a, b: pair.b, score: pair.confidence }));
 
-	const groups: GroupOfDuplicates[] = [];
-	for (const groupPairs of byRoot.values()) {
-		const { members, pairs: own } = componentOf(groupPairs);
-		const canonical = canonicalOf(members, own);
-		groups.push({ members, canonical, pairs: own, suggestion: suggestionOf(members, canonical) });
-	}
+	return groupsOf(edges, minMembers).map((group) => {
+		const members = new Set(group.members);
+		const own = kept.filter((pair) => members.has(pair.a) && members.has(pair.b));
+		const canonical = canonicalOf(group.members, own);
 
-	return groups.sort((left, right) => right.members.length - left.members.length || left.members[0].localeCompare(right.members[0]));
+		return { members: [...group.members], canonical, pairs: own, suggestion: suggestionOf(group.members, canonical) };
+	});
 };
 
 /** The rows `eu_groups` stores: the same groups, with members and pairs as JSON. */

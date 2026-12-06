@@ -4,134 +4,202 @@
 //
 // The rule reports what this module produced — the same text in the CLI (read back
 // from `eu_findings`) and in the editor (computed live from the current file's
-// text). One renderer for both is what keeps the two from drifting apart: the
-// message template lives here, not in the rule.
+// text). One renderer for both is what keeps the two from drifting apart.
+//
+// A message carries the engine's SCORE as a plain number with two decimals and
+// the per-category scores that produced it. It never prints a percentage and
+// never calls the number a confidence: the number IS the score the configured
+// cut was compared against.
 
-import { CODE, KIND, RULE_ID, severityOfTier } from "../constants";
-import { PHRASES, fill } from "./errorTypes/vocabulary/phrases";
+import { CODE, EXCLUDED_USAGE, KIND, RULE_ID, SIGNAL_ORDER } from "@md-code/entities-uniqueness/constants";
+import { DEFAULT_SEVERITY } from "@md-code/entities-uniqueness/config/defaults";
+import type { Match } from "@md-code/entities-uniqueness/decision-maker";
+import type { EntityLike } from "@md-code/entities-uniqueness/matcher/types";
 
-// ONE WORDING, EVERYWHERE. The diagnostic, the terminal block and the page all
-// say the same sentence, rendered from the same template (`phrases.ts`): a
-// duplicate "repeats" the other side, a partial "shares a large part". The old
-// `Entity "A" is a duplicate of "B" in <path>` text is gone — it said the same
-// thing a second way, and it is the pair, not the path, that is the finding.
-const sentenceOf = (hit) =>
-	fill(hit.kind === KIND.Partial ? PHRASES.extract : PHRASES.duplicate, {
-		left: `\`${hit.self.name}\``,
-		right: `\`${hit.other?.name ?? ""}\``,
-		confidence: `${(hit.confidence ?? 0).toFixed(2)} (${Math.round((hit.confidence ?? 0) * 100)}%)`,
+const tick = (value: number): string => value.toFixed(2);
+
+/** The per-category numbers a pair carries, keyed by category id. */
+type Scores = Readonly<Record<string, number>>;
+
+/** One side of a verdict, reduced to what a finding needs. */
+type Side = { readonly name: string; readonly sourceFile?: string; readonly line?: number; readonly kind?: string };
+
+/** A flattened pair: the two sides, the score the message prints, the kind. */
+interface FlatPair {
+	readonly a: Side;
+	readonly b: Side;
+	readonly score: number;
+	readonly scores: Scores;
+	readonly kind: string;
+	readonly tier: string | null;
+	readonly reason: string;
+	readonly excluded: readonly string[];
+}
+
+/** What one finding is rendered from. */
+interface Hit {
+	readonly self: Side;
+	readonly other: Side;
+	readonly score: number;
+	readonly scores: Scores;
+	readonly kind: string;
+	readonly tier: string | null;
+	readonly excluded: readonly string[];
+}
+
+/** A database row, as `store.ts` hands it back. */
+interface FindingRowLike {
+	readonly path: string;
+	readonly line: number;
+	readonly column: number;
+	readonly endLine: number;
+	readonly endColumn: number;
+	readonly severity: number;
+	readonly rule: string;
+	readonly kind?: string | null;
+	readonly message: string;
+}
+
+/** A message descriptor — a code and its data, never a severity. */
+interface Descriptor {
+	readonly line: number;
+	readonly column: number;
+	readonly endLine: number;
+	readonly endColumn: number;
+	readonly messageId: string;
+	readonly data: Readonly<{ reason: string }>;
+	readonly message: string;
+}
+
+/** The per-category numbers of the sentence, in the report's own order. */
+const categoryText = (scores: Scores): string =>
+	SIGNAL_ORDER.map((key) => `${key} ${tick(scores[key] ?? 0)}`).join(", ");
+
+/** The one sentence a finding carries, everywhere. */
+const sentenceOf = (hit: Hit): string => {
+	const part = hit.kind === KIND.DuplicatedPart ? "a part of " : "";
+	const base = `\`${hit.self.name}\` repeats ${part}\`${hit.other.name}\` — score ${tick(hit.score)} (${categoryText(hit.scores)})`;
+
+	return hit.excluded.length === 0 ? base : `${base}${EXCLUDED_USAGE.Sentence}${hit.excluded.join(", ")}`;
+};
+
+/** The word a kind is reported under: one message id per kind. */
+const codeOfKind = (kind: string | null): string =>
+	kind === CODE.GroupOfDuplicates
+		? CODE.GroupOfDuplicates
+		: kind === KIND.DuplicatedPart
+			? CODE.DuplicatedPart
+			: CODE.Duplicate;
+
+/** The one sentence a pair carries, everywhere. */
+const pairMessageOf = (match: Match): string =>
+	sentenceOf({
+		self: sideOf(match.a),
+		other: sideOf(match.b),
+		score: match.decision.score,
+		scores: scoresOfVerdict(match.decision),
+		kind: match.kind,
+		tier: match.tier,
+		excluded: match.decision.excluded ?? [],
 	});
 
-// ONE PAIR, ONE RECORD, ONE DIRECTION. A pair is compared once and reported once,
-// on the side the decision-maker made A: the reverse direction is neither compared
-// nor printed, and B gets no message for this pair. `matches` is the flattened
-// catalog shape ({a, b, confidence, tier, kind, reason}).
-const hitOf = (m) => ({
-	self: m.a,
-	other: m.b,
-	confidence: m.confidence || 0,
-	reason: m.reason || "",
-	tier: m.tier,
-	kind: m.kind,
+/** The two sides of a verdict, and the numbers the sentence prints. */
+const sideOf = (entity: EntityLike): Side => ({
+	name: String(entity.name ?? ""),
+	...(entity.sourceFile === undefined ? {} : { sourceFile: entity.sourceFile }),
+	...(entity.line === undefined ? {} : { line: entity.line }),
+	...(entity.kind === undefined ? {} : { kind: entity.kind }),
 });
 
-// A finding row as the database stores it: 1-based line and column, the rendered
-// message, and the pair it came from (so a database row can be traced back).
-// `severity` is the finding's TIER (1 = error tier, 2 = warn tier): the lint
-// severity is the one the consumer configures for the rule.
-const findingRow = (path, hit) => ({
+const scoresOfVerdict = (decision: Match["decision"]): Scores =>
+	Object.fromEntries(Object.entries(decision.signals).map(([key, category]) => [key, category.score]));
+
+/** The pair as the report and `eu_pairs` want it. */
+const flatten = (matches: readonly Match[]): FlatPair[] =>
+	matches.map((match) => ({
+		a: sideOf(match.a),
+		b: sideOf(match.b),
+		score: match.decision.score,
+		scores: scoresOfVerdict(match.decision),
+		kind: match.kind,
+		tier: match.tier,
+		reason: match.reason,
+		excluded: match.decision.excluded,
+	}));
+
+/** A finding row as the database stores it: 1-based line/column and the sentence. */
+const findingRow = (path: string, hit: Hit) => ({
 	path,
-	line: hit.self.line,
+	line: hit.self.line ?? 1,
 	column: 1,
-	endLine: hit.self.line,
+	endLine: hit.self.line ?? 1,
 	endColumn: 1,
-	severity: severityOfTier(hit.tier) === "error" ? 1 : 2,
+	// The DB keeps a row severity for the catalog's counters; the descriptor does
+	// not, so the consumer's own rule severity is never overridden by a number
+	// from here.
+	severity: DEFAULT_SEVERITY,
 	rule: RULE_ID,
-	kind: hit.kind ?? null,
+	kind: hit.kind,
 	message: sentenceOf(hit),
-	pairA: hit.aId ?? null,
-	pairB: hit.bId ?? null,
 });
 
-// The pair as the report and `eu_pairs` want it: the two sides reduced to what a
-// finding needs, and the evidence as one row per signal.
-const sideOf = (e) => ({
-	name: e.name,
-	sourceFile: e.sourceFile,
-	line: e.line,
-	endLine: e.endLine,
-	kind: e.kind,
-	framework: e.framework,
-});
-
-const flatten = (matches) =>
-	matches.map((m) => ({
-		a: sideOf(m.a),
-		b: sideOf(m.b),
-		confidence: m.decision.confidence,
-		kind: m.kind ?? m.decision.kind ?? null,
-		tier: m.tier,
-		reason: m.reason,
-	}));
-
-const pairRows = (matches) =>
-	matches.map((m) => ({
-		a: m.a.id,
-		b: m.b.id,
-		filter: "kept",
-		signals: JSON.stringify(
-			Object.fromEntries(Object.entries(m.decision.signals).map(([key, signal]) => [key, signalScore(signal)])),
-		),
-		confidence: m.decision.confidence,
-		tier: m.tier,
-		reason: m.reason,
-	}));
-
-// One row per PAIR, on A's location, whatever its tier: the rule reports all of
-// them, and how loud a finding is comes from the rule's severity in the config.
-const findingsOf = (matches) => {
+/** One row per PAIR, on A's location, in path/line order. */
+const findingsOf = (matches: readonly FlatPair[]) => {
 	const rows = [];
 	for (const match of matches) {
-		if (!match.a?.sourceFile) continue;
-		rows.push(findingRow(match.a.sourceFile, hitOf(match)));
+		if (!match.a.sourceFile) continue;
+		rows.push(findingRow(match.a.sourceFile, { ...match, self: match.a, other: match.b }));
 	}
 
-	return rows.sort((x, y) => x.path.localeCompare(y.path) || x.line - y.line || x.message.localeCompare(y.message));
+	return rows.sort(
+		(left, right) => left.path.localeCompare(right.path) || left.line - right.line || left.message.localeCompare(right.message),
+	);
 };
 
-// `decision.signals` is a record of per-signal results, and only a signal that found
-// evidence has a score worth keeping: the catalog and `eu_pairs` store `null` for the
-// rest, so a report can say "this signal stood down" instead of inventing a zero.
-const field = (value: unknown, key: string): unknown =>
-	value !== null && typeof value === "object" ? Reflect.get(value, key) : undefined;
+/** The same pair as `eu_pairs` stores it: the engine's whole decision, as JSON. */
+const pairRows = (matches: readonly Match[]) =>
+	matches.map((match) => ({
+		a: match.a.id,
+		b: match.b.id,
+		filter: "kept",
+		// THE ENGINE'S OWN ANSWER, WHOLE: similarity, the categories with their
+		// weights and items, mass, n, k, validity, volume, confidence, score,
+		// threshold, match — and the kind it decided. A warm run parses this back,
+		// so the page it writes states the same numbers the cold run decided with.
+		signals: JSON.stringify(match.decision),
+		confidence: match.decision.confidence,
+		tier: match.tier,
+		reason: match.reason,
+		// The KIND is part of the verdict: a stored row without it would read as a
+		// different finding than the run decided.
+		kind: match.kind ?? null,
+	}));
 
-const signalScore = (signal: unknown): number | null => {
-	if (field(signal, "hasEvidence") === false) return null;
-	const score = field(signal, "score");
+// A category score the page keeps, or null when nothing was compared in it.
+const signalScore = (category: unknown): number | null => {
+	if (typeof category !== "object" || category === null) return null;
+	const items = Reflect.get(category, "items");
+	const score = Reflect.get(category, "score");
 
-	return typeof score === "number" ? score : null;
+	return Array.isArray(items) && items.length > 0 && typeof score === "number" ? score : null;
 };
 
-// A database row → what `context.report` takes. Columns are stored 1-based (the
-// human convention) and reported 0-based (ESLint's own). The `messageId` is the
-// finding's CODE, so a consumer reads a code and not a sentence.
-const descriptorOf = (row) => ({
+/** A database row → what `context.report` takes (0-based, no severity). */
+const descriptorOf = (row: FindingRowLike): Descriptor => ({
 	line: row.line,
 	column: Math.max(0, row.column - 1),
 	endLine: row.endLine,
 	endColumn: Math.max(0, row.endColumn - 1),
-	severity: row.severity,
-	// The code follows the KIND, not the target: the sentence already says
-	// "repeats" or "shares a large part", so the id must name the same thing.
-	messageId: row.kind === KIND.Alias ? CODE.Alias : row.kind === KIND.Partial ? CODE.Partial : CODE.Duplicate,
+	messageId: codeOfKind(row.kind),
 	data: { reason: row.message },
 	message: row.message,
 });
 
-// The same rows, straight from a pair list: the editor's path, and the parity test's
-// way of checking that a live file and a built file say the same thing. The live
-// file is only an offender when it is A: the reverse direction prints nothing.
-const descriptorsFor = (matches, relPath) =>
-	matches.filter((m) => m.a?.sourceFile === relPath).map((m) => descriptorOf(findingRow(relPath, hitOf(m))));
+/** The same rows, straight from a pair list: the editor's path. */
+const descriptorsFor = (matches: readonly FlatPair[], relPath: string): Descriptor[] =>
+	matches
+		.filter((match) => match.a.sourceFile === relPath)
+		.map((match) => descriptorOf(findingRow(relPath, { ...match, self: match.a, other: match.b })));
 
-export { RULE_ID, descriptorOf, descriptorsFor, findingsOf, flatten, pairRows, signalScore };
+export { RULE_ID, categoryText, codeOfKind, descriptorOf, descriptorsFor, findingsOf, flatten, pairMessageOf, pairRows, sentenceOf, signalScore, tick };
+export type { Descriptor, FindingRowLike, FlatPair, Hit, Scores, Side };

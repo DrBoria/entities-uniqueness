@@ -6,7 +6,7 @@
 //
 // Files: `by-signal.ts` (the per-signal builders), `fact-links.ts` (one ribbon
 // per scored fact), `values.ts` (one ribbon per value leaf), `table.ts` (the flat
-// table the report and catalog print), `pairs.ts` (the ONE build-time
+// table the report prints), `pairs.ts` (the ONE build-time
 // computation every artifact reads), `types.ts` (the shapes), `word.ts` (the
 // labels).
 

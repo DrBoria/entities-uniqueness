@@ -50,4 +50,8 @@ const isMatch = (relPath, pattern) => {
 	return m ? matchesPath(m, relPath) : false;
 };
 
-export { compileMatcher, isMatch, matchesPath };
+/** Whether a root-relative path sits in one of the configured canon folders. */
+const inFolder = (relPath: string, folders: readonly string[]): boolean =>
+	folders.some((folder) => relPath === folder || relPath.startsWith(`${folder}/`));
+
+export { compileMatcher, inFolder, isMatch, matchesPath };

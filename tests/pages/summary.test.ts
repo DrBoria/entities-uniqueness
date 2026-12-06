@@ -1,31 +1,30 @@
 "use strict";
 
-// Summary ribbon: every counter and every tile is a number the run produced — the
-// pairs the catalog states (by tier), the groups it folded, and the files it
-// read. The page holds ONE row per pair, so its findings counter is pairs +
-// groups; the CLI prints a message per entity side, which is why its message
-// count is never compared directly with a row count.
+// Summary ribbon: every counter and every tile is a number of the run — the
+// findings its eslint messages state, by kind and by tier, and the files it
+// read. The page holds ONE row per finding, so its findings counter is the sum
+// of the three kinds.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { groupsOfCatalog } from "@md-code/utils/tests";
 import { createFindings } from "@md-code/entities-uniqueness/tests/Model/findings";
 import { createSummary } from "@md-code/entities-uniqueness/tests/Model/summary";
-import { openReport, type ReportFixture } from "./fixture";
+import { openReport, type MessageFinding, type ReportFixture } from "./fixture";
 
 // One error-tier pair: the duplicate tile and the error tier have a number here.
 const DUPLICATE = "Duplicates/duplicates/methods";
 // Six extract pairs folded into one group: the group tile and the partial tile.
 const GROUP = "Duplicates/groupOfDuplicates/methods";
 
-const tiersOf = (catalog: unknown): Record<string, number> => {
-	const matches = (catalog as { matches?: { tier?: string }[] } | null)?.matches ?? [];
+/** How many findings of each kind, and of each tier, the messages state. */
+const countsOf = (findings: readonly MessageFinding[]): { kinds: Record<string, number>; tiers: Record<string, number> } => {
+	const kinds: Record<string, number> = {};
 	const tiers: Record<string, number> = {};
-	for (const match of matches) {
-		const tier = match.tier ?? "none";
-		tiers[tier] = (tiers[tier] ?? 0) + 1;
+	for (const finding of findings) {
+		kinds[finding.kind] = (kinds[finding.kind] ?? 0) + 1;
+		tiers[finding.tier] = (tiers[finding.tier] ?? 0) + 1;
 	}
 
-	return tiers;
+	return { kinds, tiers };
 };
 
 describe("summary ribbon", () => {
@@ -57,39 +56,36 @@ describe("summary ribbon", () => {
 		expect(header.entities).toBeGreaterThan(0);
 	});
 
-	it("counters equal the CLI counts", async () => {
+	it("counters equal the counts of the eslint messages", async () => {
 		const counters = await duplicate.page.counters();
-		const tiers = tiersOf(duplicate.run.catalog);
-const groups = groupsOfCatalog(duplicate.run.catalog, ["groupsOfDuplicates"]);
+		const { kinds, tiers } = countsOf(duplicate.findings);
 
-		// One row per pair and one per group the run folded, even when a group is
-		// the pair itself: the page states what the catalog states, nothing more.
-		expect(counters.duplicates).toBe(tiers.error ?? 0);
-		expect(counters.partials).toBe(tiers.extract ?? 0);
-		expect(counters.groups).toBe(groups.length);
+		// One row per finding and one per group the run folded: the page states
+		// what the messages state, nothing more.
+		expect(counters.duplicates).toBe(kinds.duplicate ?? 0);
+		expect(counters.partials).toBe(kinds.duplicatedPart ?? 0);
+		expect(counters.groups).toBe(kinds.groupOfDuplicates ?? 0);
 		expect(counters.findings).toBe(counters.duplicates + counters.partials + counters.groups);
 		// One row per pair: the error tier counts the row once, not once per side.
-		expect(counters.errors).toBe(1);
-		expect(counters.warnings).toBe(0);
+		expect(counters.errors).toBe(tiers.error ?? 0);
+		expect(counters.warnings).toBe(tiers.warning ?? 0);
 		expect(counters.diff).toBe(counters.findings);
 		await duplicate.page.screenshot("eu-summary-duplicate");
 	});
 
-	it("counts a folded group and its pairs on the second sheet", async () => {
+	it("counts a folded group as one row, not as its pairs", async () => {
 		const counters = await group.page.counters();
-		const matches = (group.run.catalog as { matches?: { kind?: string }[] } | null)?.matches ?? [];
-		const duplicates = matches.filter((match) => match.kind === "duplicate").length;
-		const partials = matches.filter((match) => match.kind === "partial").length;
-const groups = groupsOfCatalog(group.run.catalog, ["groupsOfDuplicates"]);
+		const { kinds } = countsOf(group.findings);
 
 		await group.page.openTab("findings");
 		const rows = await createFindings(group.page).rows();
 
-		expect(counters.groups).toBe(groups.length);
-		expect(counters.partials).toBe(partials);
-		expect(counters.duplicates).toBe(duplicates);
+		expect(counters.groups).toBe(kinds.groupOfDuplicates ?? 0);
+		expect(counters.partials).toBe(kinds.duplicatedPart ?? 0);
+		expect(counters.duplicates).toBe(kinds.duplicate ?? 0);
 		expect(counters.findings).toBe(rows.length);
-		expect(counters.findings).toBe(partials + duplicates + groups.length);
+		// The group is ONE row and its inner pairs are not rows of their own.
+		expect(counters.findings).toBe((kinds.duplicatedPart ?? 0) + (kinds.groupOfDuplicates ?? 0));
 	});
 
 	it("splits every tile by tier and names its thresholds", async () => {
@@ -98,6 +94,7 @@ const groups = groupsOfCatalog(group.run.catalog, ["groupsOfDuplicates"]);
 		const duplicateTile = await createSummary(duplicate.page).tile("duplicate");
 		const groupTile = await createSummary(group.page).tile("group");
 		const partialTile = await createSummary(group.page).tile("partial");
+		const { kinds } = countsOf(group.findings);
 
 		expect(duplicateTile).not.toBeNull();
 		expect(groupTile).not.toBeNull();
@@ -107,8 +104,8 @@ const groups = groupsOfCatalog(group.run.catalog, ["groupsOfDuplicates"]);
 		expect(duplicateTile.count).toBe(1);
 		expect(duplicateTile.error).toBe(1);
 		expect(duplicateTile.warning).toBe(0);
-		expect(partialTile.count).toBe(tiersOf(group.run.catalog).extract ?? 0);
-			expect(groupTile.count).toBe(groupsOfCatalog(group.run.catalog, ["groupsOfDuplicates"]).length);
+		expect(partialTile.count).toBe(kinds.duplicatedPart ?? 0);
+		expect(groupTile.count).toBe(kinds.groupOfDuplicates ?? 0);
 		for (const tile of [duplicateTile, groupTile, partialTile]) {
 			expect(tile.error + tile.warning).toBe(tile.count);
 		}

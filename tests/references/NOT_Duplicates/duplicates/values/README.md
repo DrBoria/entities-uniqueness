@@ -1,6 +1,6 @@
 # values / duplicates
 
-Source: `packages/follow-architecture`, run `.artifacts/accept/eu` over
+Source: `packages/follow-architecture`, taken from an accept run over
 `packages/follow-architecture/entities` and `packages/follow-architecture/rules`.
 
 - `entities/context.ts` — `packages/follow-architecture/entities/context.ts:16` (`type FileContext`)

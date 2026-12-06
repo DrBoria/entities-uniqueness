@@ -1,7 +1,7 @@
 # routes / partials
 
-Source: `packages/{component,utils}-uniqueness/report/user-report/src`, run
-`.artifacts/accept/eu` over `packages/component-uniqueness/report/user-report/src` and
+Source: `packages/{component,utils}-uniqueness/report/user-report/src`, taken from
+an accept run over `packages/component-uniqueness/report/user-report/src` and
 `packages/utils-uniqueness/report/user-report/src`.
 
 - `component-uniqueness/routes.ts` — `packages/component-uniqueness/report/user-report/src/routes.ts:10` (`interface Route`)

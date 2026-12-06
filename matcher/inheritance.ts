@@ -1,22 +1,35 @@
 "use strict";
 
-// INHERITANCE: the raw `extends` / `implements` facts of two entities — do they
-// share a base, or is one an ALIAS of the other?
+// ── INHERITANCE: the bases a type already reuses ───────────────────────────
 //
-// The sets are compared as their TRANSITIVE closure over the scanned entities:
-// `A extends Mid`, `Mid extends Base` and `B extends Base` share Base even
-// though their direct `extends` differ. A base is written as a bare name
-// (`EntityStore<User>` → `EntityStore`) and resolved by name across the project,
-// so heritage stays a name-level fact, not a file-level one. A `type X = Y`
-// alias is the strongest heritage fact there is: X carries no shape of its own,
-// it IS Y — reuse, not duplication, and the decision-maker says so.
+// The compared set is `extends ∪ implements`, written as BARE names with the
+// generics stripped (`EntityStore<User>` → `EntityStore`) and closed
+// TRANSITIVELY over the scanned entities: `A extends Mid`, `Mid extends Base`
+// and `B extends Base` share `Base`. A base only one side names is a mismatch.
+//
+// `extends` arrives as a single string when an entity has one base and as an
+// array when it has several — `basesOf` is the ONE place that normalises it, so
+// a single base is never spread into characters again.
+//
+// An alias (`type X = Y`) shares no base with its target: its own rule reports
+// "this side IS that declaration".
 
-import { jaccard } from "@md-code/utils/collection";
+import { scoreCategory } from "@md-code/utils/evidence/scoring";
+import type { Observation, ScoringConfig } from "@md-code/utils/evidence/scoring";
 
-/** The heritage facts one entity carries: bases by name, and an alias target. */
-type Heritable = { id?: string; name?: string; extends?: unknown; implements?: unknown; aliasOf?: string };
+import { RUBRIC } from "@md-code/entities-uniqueness/config/defaults";
+import { CATEGORY, EVIDENCE_STATE, RULE } from "@md-code/entities-uniqueness/constants";
+import { observed } from "@md-code/entities-uniqueness/matcher/types";
+import type { EntityLike } from "@md-code/entities-uniqueness/matcher/types";
+import type { SignalResult } from "@md-code/entities-uniqueness/matcher/methods";
 
-const listOf = (value: unknown): unknown[] => (value == null ? [] : Array.isArray(value) ? value : [value]);
+/** One name as a list: `null` is nothing, a string is one name, an array is many. */
+const listOf = (value: unknown): readonly string[] => {
+	if (value === null || value === undefined) return [];
+	if (Array.isArray(value)) return value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0);
+
+	return typeof value === "string" && value.length > 0 ? [value] : [];
+};
 
 /** `EntityStore<User>` → `EntityStore`: the heritage fact is the bare name. */
 const baseName = (text: string): string =>
@@ -25,24 +38,27 @@ const baseName = (text: string): string =>
 		.trim();
 
 /** Direct heritage names of one entity (extends ∪ implements), bare names. */
-const directHeritage = (entity: Heritable): string[] =>
-	[...listOf(entity?.extends), ...listOf(entity?.implements)]
-		.filter((name): name is string => typeof name === "string" && name.length > 0)
-		.map(baseName);
+const directHeritage = (entity: EntityLike): string[] =>
+	[...listOf(entity?.extends), ...listOf(entity?.implements)].map(baseName).filter((name) => name.length > 0);
 
-/** Entities by bare name — a base is written without its path, so a name in
- *  several files resolves to every declaration. */
-const byNameIndex = (entities: readonly Heritable[]): Map<string, Heritable[]> => {
-	const index = new Map<string, Heritable[]>();
+/** Every base one entity names, normalised to a list — the fix for `extends` as a string. */
+const basesOf = (entity: EntityLike): string[] => [...new Set(directHeritage(entity))];
+
+/** Entities by bare name — a base is written without its path. */
+const byNameIndex = (entities: readonly EntityLike[]): Map<string, EntityLike[]> => {
+	const index = new Map<string, EntityLike[]>();
 	for (const entity of entities ?? []) {
 		if (!entity || !entity.name) continue;
-		index.set(entity.name, [...(index.get(entity.name) ?? []), entity]);
+		const known = index.get(entity.name);
+		if (known) known.push(entity);
+		else index.set(entity.name, [entity]);
 	}
+
 	return index;
 };
 
 /** The transitive closure of one entity's bases (its own name is not a base). */
-const closureOf = (entity: Heritable, index: Map<string, Heritable[]>, seen = new Set<string>()): Set<string> => {
+const closureOf = (entity: EntityLike, index: Map<string, EntityLike[]>, seen = new Set<string>()): Set<string> => {
 	const bases = new Set<string>();
 	for (const base of directHeritage(entity)) {
 		if (seen.has(base)) continue;
@@ -50,73 +66,119 @@ const closureOf = (entity: Heritable, index: Map<string, Heritable[]>, seen = ne
 		bases.add(base);
 		for (const declaration of index.get(base) ?? []) for (const up of closureOf(declaration, index, seen)) bases.add(up);
 	}
+
 	return bases;
 };
 
-/** A per-run context: the index built once, plus a memoised closure per entity
- *  (the closure of an entity never depends on the pair it is scored in). */
-const createHeritageContext = (entities: readonly Heritable[]) => {
+/** An entity index plus a memoised closure per entity. */
+type HeritageContext = {
+	readonly index: Map<string, EntityLike[]>;
+	readonly closure: (entity: EntityLike) => ReadonlySet<string>;
+};
+
+const createHeritageContext = (entities: readonly EntityLike[]): HeritageContext => {
 	const index = byNameIndex(entities);
-	const closures = new Map<Heritable, Set<string>>();
-	const closure = (entity: Heritable): Set<string> => {
+	const closures = new Map<EntityLike, ReadonlySet<string>>();
+	const closure = (entity: EntityLike): ReadonlySet<string> => {
 		let bases = closures.get(entity);
-		if (!bases) closures.set(entity, (bases = closureOf(entity, index)));
+		if (!bases) {
+			bases = closureOf(entity, index);
+			closures.set(entity, bases);
+		}
+
 		return bases;
 	};
+
 	return { index, closure };
 };
 
-type HeritageContext = { index: Map<string, Heritable[]>; closure: (entity: Heritable) => Set<string> };
+const contexts = new WeakMap<readonly EntityLike[], HeritageContext>();
 
-const contexts = new WeakMap<readonly Heritable[], HeritageContext>();
-const contextFor = (entities: readonly Heritable[]): HeritageContext | null => {
-	if (!Array.isArray(entities)) return null;
+/** The context of one entity list, built once. */
+const contextFor = (entities: readonly EntityLike[]): HeritageContext => {
 	let context = contexts.get(entities);
-	if (!context) contexts.set(entities, (context = createHeritageContext(entities)));
+	if (!context) {
+		context = createHeritageContext(entities);
+		contexts.set(entities, context);
+	}
+
 	return context;
 };
 
-/** Effective heritage of a pair: each side's transitive bases PLUS its own name
- *  when the other side descends from it (a parent and its child share the parent). */
-const effectiveHeritage = (a: Heritable, b: Heritable, ctxOrEntities?: HeritageContext | readonly Heritable[]): { A: Set<string>; B: Set<string> } => {
-	const context = !ctxOrEntities ? null : "closure" in ctxOrEntities ? ctxOrEntities : contextFor(ctxOrEntities);
-	const A = new Set<string>(context ? context.closure(a) : closureOf(a, new Map<string, Heritable[]>()));
-	const B = new Set<string>(context ? context.closure(b) : closureOf(b, new Map<string, Heritable[]>()));
+/** The bases of one side: its transitive closure when the corpus is known. */
+const basesFor = (entity: EntityLike, context?: HeritageContext | null): Set<string> =>
+	new Set<string>(context ? context.closure(entity) : closureOf(entity, new Map<string, EntityLike[]>()));
+
+/** Each side's closure PLUS its own name when the other side descends from it. */
+const effectiveHeritage = (a: EntityLike, b: EntityLike, entities?: readonly EntityLike[]): { A: Set<string>; B: Set<string> } => {
+	const context = entities ? contextFor(entities) : null;
+	const A = basesFor(a, context);
+	const B = basesFor(b, context);
 	if (a?.name && B.has(a.name)) A.add(a.name);
 	if (b?.name && A.has(b.name)) B.add(b.name);
+
 	return { A, B };
 };
 
-const heritageSet = (entity: Heritable): Set<string> => new Set<string>(listOf(entity.extends).concat(listOf(entity.implements)).map(String));
-
 /** Which side is the alias and which is the target, or `null`. */
-const aliasFact = (a: Heritable, b: Heritable): { alias: Heritable; target: Heritable } | null => {
+const aliasFact = (a: EntityLike, b: EntityLike): { alias: EntityLike; target: EntityLike } | null => {
 	if (a.aliasOf && a.aliasOf === b.name) return { alias: a, target: b };
 	if (b.aliasOf && b.aliasOf === a.name) return { alias: b, target: a };
+
 	return null;
 };
 
-/** `inheritance`: shared bases (graded), or an alias (full agreement). */
-const score = (a: Heritable, b: Heritable, opts?) => {
-	const o = opts ?? {};
-	const context = o.heritageContext ?? o.entities ?? null;
-	const effective = context ? effectiveHeritage(a, b, context) : null;
-	const A = effective ? effective.A : heritageSet(a);
-	const B = effective ? effective.B : heritageSet(b);
+/** Shared bases, one observation per base of the larger side, plus the alias fact. */
+const inheritanceObservations = (a: EntityLike, b: EntityLike, context?: HeritageContext | null): Observation[] => {
+	const A = basesFor(a, context);
+	const B = basesFor(b, context);
+	const universe = B.size > A.size ? [...B, ...[...A].filter((name) => !B.has(name))] : [...A, ...[...B].filter((name) => !A.has(name))];
+	const out: Observation[] = [];
+	for (const base of universe) {
+		const paired = A.has(base) && B.has(base);
+		out.push(observed(CATEGORY.Inheritance, RULE.Base, paired ? EVIDENCE_STATE.Match : EVIDENCE_STATE.Mismatch, paired ? 1 : 0, base));
+	}
+	if (aliasFact(a, b)) out.push(observed(CATEGORY.Inheritance, RULE.Alias, EVIDENCE_STATE.Match, 1, "alias"));
+
+	return out;
+};
+
+/** `inheritance`: the shared-base category, as the report paints it. */
+const score = (
+	a: EntityLike,
+	b: EntityLike,
+	opts?: { heritageContext?: HeritageContext; entities?: readonly EntityLike[]; scoring?: ScoringConfig },
+): SignalResult => {
+	const context = opts?.heritageContext ?? (opts?.entities ? contextFor(opts.entities) : null);
+	const observations = inheritanceObservations(a, b, context);
+	const scored = scoreCategory(observations, CATEGORY.Inheritance, opts?.scoring ?? RUBRIC);
+	const A = basesFor(a, context);
+	const B = basesFor(b, context);
 	const alias = aliasFact(a, b);
-	if (A.size === 0 && B.size === 0 && alias === null)
-		return { score: 0, hasEvidence: false, evidence: { aHeritage: [], bHeritage: [], shared: [], alias: null } };
-	const shared = [...A].filter((name) => B.has(name));
+
 	return {
-		score: alias ? 1 : jaccard([...A], [...B]),
-		hasEvidence: true,
-		evidence: {
+		score: scored.score, n: scored.n,
+		hasEvidence: scored.items.length > 0,
+		evidence: { observations: scored.n,
 			aHeritage: [...A],
 			bHeritage: [...B],
-			shared,
+			shared: [...A].filter((name) => B.has(name)),
 			alias: alias ? { alias: alias.alias.name, target: alias.target.name } : null,
 		},
 	};
 };
 
-export { aliasFact, byNameIndex, closureOf, createHeritageContext, directHeritage, effectiveHeritage, score };
+export {
+	aliasFact,
+	baseName,
+	basesOf,
+	basesFor,
+	byNameIndex,
+	closureOf,
+	createHeritageContext,
+	directHeritage,
+	effectiveHeritage,
+	inheritanceObservations,
+	score,
+	type HeritageContext,
+};

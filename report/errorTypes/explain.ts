@@ -83,6 +83,9 @@ const explain = (decision, members = null) => {
 			color: signal.color,
 			what: signal.what,
 			score,
+			// How many valid observations the engine compared for this category —
+			// the size of the evidence behind `score`, read from the engine's own term.
+			n: sig.n,
 			weight,
 			contribution,
 			applied,
@@ -104,16 +107,18 @@ const explain = (decision, members = null) => {
 		why.push({
 			tone: row.score >= 0.6 ? TONE.Agree : TONE.Disagree,
 			signal: row.key,
-			text: fill(template, { label: row.label, score: num(row.score), weight: pct(row.weight), what: row.what }),
+			text: fill(template, { label: row.label, score: num(row.score), weight: row.weight, what: row.what }),
 		});
 	}
 
 	// The verdict IS the kind the decision made: geometry says duplicate or
 	// partial, the thresholds say how loud — never the other way round.
 	const verdict = decision.kind ?? "none";
+	const score = typeof decision.score === "number" ? decision.score : (decision.confidence ?? 0);
 
 	return {
 		confidence: decision.confidence ?? 0,
+		score,
 		tier: decision.tier,
 		verdict,
 		thresholds: decision.thresholds ?? {},
@@ -128,7 +133,7 @@ const explain = (decision, members = null) => {
 		headline: (() => {
 			const top = [...rows].sort((a, b) => b.contribution - a.contribution)[0];
 			return fill(PHRASES.headline, {
-				confidence: num(decision.confidence),
+				confidence: num(score),
 				top: top ? top.label : "—",
 				share: pct(top ? top.contribution : 0),
 			});

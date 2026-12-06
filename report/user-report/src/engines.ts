@@ -43,9 +43,6 @@ export const defaultMode = (pair: ReportPair | undefined, decision: ReportDecisi
 	return best;
 };
 
-/** A 0..1 score as this report writes it: whole percents, 1 reads 100. */
-export const percentOf = (value: number): string => String(Math.round((Number.isFinite(value) ? value : 0) * 100));
-
 /** The signature line of the legend: the name tokens both entities are built from. */
 export const signatureNote = (pair: ReportPair | undefined): PairNote | null => {
 	const name = pair?.analysis?.signature?.name;

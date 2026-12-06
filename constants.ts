@@ -23,16 +23,6 @@ const SIGNAL = Object.freeze({
 	Name: "name",
 });
 
-// The signals that share the identity budget. `name` is deliberately absent:
-// it is added on top, so a shape is never judged by its label alone.
-const IDENTITY_SIGNALS = Object.freeze([
-	SIGNAL.Properties,
-	SIGNAL.Methods,
-	SIGNAL.Signature,
-	SIGNAL.Values,
-	SIGNAL.Inheritance,
-]);
-
 const SIGNAL_ORDER = Object.freeze([
 	SIGNAL.Properties,
 	SIGNAL.Methods,
@@ -41,23 +31,61 @@ const SIGNAL_ORDER = Object.freeze([
 	SIGNAL.Inheritance,
 ]);
 
-// The member sets the KIND is read from. `signature` is absent on purpose: it
-// grades the TYPES of matched methods, not a set of members, so it can never say
-// "these two sides are the same set". `values` is the set of literal values, not
-// the value tree. Heritage is `extends` / `implements` flat.
-const GEOMETRY_SIGNAL = Object.freeze({
+// ═══ 1a. The evidence vocabulary ════════════════════════════════════════════
+// A verdict is produced ONLY by the generic scoring engine
+// (`@md-code/utils/evidence/scoring`): categories, each holding rules, every rule
+// naming one comparison. The ids live here, the numbers in `config/defaults.ts`.
+const CATEGORY = Object.freeze({
 	Properties: "properties",
 	Methods: "methods",
+	Signature: "signature",
 	Values: "values",
-	Heritage: "heritage",
+	Inheritance: "inheritance",
 });
 
-const GEOMETRY_SIGNALS = Object.freeze([
-	GEOMETRY_SIGNAL.Properties,
-	GEOMETRY_SIGNAL.Methods,
-	GEOMETRY_SIGNAL.Values,
-	GEOMETRY_SIGNAL.Heritage,
-]);
+/** What one comparison ended as, in the engine's own words. */
+const EVIDENCE_STATE = Object.freeze({
+	Match: "match",
+	Mismatch: "mismatch",
+	Partial: "partial",
+	Unavailable: "unavailable",
+	NotApplicable: "notApplicable",
+});
+
+const RULE = Object.freeze({
+	// properties: the data shape, paired by name
+	PropertyName: "properties.propertyName",
+	PropertyType: "properties.propertyType",
+	// methods: the behaviour vocabulary and its signatures
+	MethodName: "methods.methodName",
+	ParamType: "methods.paramType",
+	ParamCount: "methods.paramCount",
+	ReturnType: "methods.returnType",
+	// signature: the entity name, spelled and worded
+	NameSpelling: "signature.nameSpelling",
+	NameToken: "signature.nameToken",
+	// values: the literal the entity stands for
+	SetMember: "values.setMember",
+	Leaf: "values.leaf",
+	// inheritance: shared bases, and an alias of the other side
+	Base: "inheritance.base",
+	Alias: "inheritance.alias",
+});
+
+/** The rules of each category, in the order the report reads them. */
+const CATEGORY_RULES = Object.freeze({
+	[CATEGORY.Properties]: Object.freeze([RULE.PropertyName, RULE.PropertyType]),
+	[CATEGORY.Methods]: Object.freeze([RULE.MethodName, RULE.ParamType, RULE.ParamCount, RULE.ReturnType]),
+	[CATEGORY.Signature]: Object.freeze([RULE.NameSpelling, RULE.NameToken]),
+	[CATEGORY.Values]: Object.freeze([RULE.SetMember, RULE.Leaf]),
+	[CATEGORY.Inheritance]: Object.freeze([RULE.Base, RULE.Alias]),
+});
+
+/** The engine's vocabulary: which categories exist and which rules each holds. */
+const VOCABULARY = Object.freeze({
+	categories: Object.freeze(Object.values(CATEGORY)),
+	rules: CATEGORY_RULES,
+});
 
 // Member names that describe the TYPE itself, not one of its members: `new` and
 // `call` are what a class or a callable type may be called with, so two
@@ -88,11 +116,6 @@ const valueSign = (path, leaf) => `${SIGN.Value}:${path}=${leaf}`;
 // extracted into an entity of its own. Not a severity: a suggestion.
 const GROUP_SUGGESTION = Object.freeze(["extract", "keep"] as const);
 
-// A GROUP is three or more files that fully duplicate each other (three files
-// make three pairs). A two-member component is just the duplicate pair it
-// already is, so it is never shown as a group.
-const GROUP_MIN_MEMBERS = 3;
-
 /** One of `GROUP_SUGGESTION`: what the report tells a group to do. */
 type GroupSuggestion = (typeof GROUP_SUGGESTION)[number];
 
@@ -119,38 +142,33 @@ const THRESHOLD_KEY_MEANINGS = Object.freeze({
 });
 
 // ═══ 3. Kinds of finding ════════════════════════════════════════════════════
-// `duplicate` and `partial` are the two KINDS a pair can have, and they are
-// decided by GEOMETRY, never by confidence: `duplicate` when the compared sets
-// are equal on both sides, `partial` when one side's set is a strict subset of
-// the other's. `extract` stays as the word old catalogs were written with (a
-// page still has to read it); nothing produces it now.
+// Two KINDS, both decided by GEOMETRY, never by the score: `duplicate` when the
+// property-name sets are equal (or one contains the other with every shared
+// property of the same type) and the values do not disagree; `duplicatedPart`
+// otherwise. `Partial` is the same WORD as `duplicatedPart` under the older
+// spelling the report layer still reads; nothing else is produced.
 const KIND = Object.freeze({
 	Duplicate: "duplicate",
-	Partial: "partial",
+	DuplicatedPart: "duplicatedPart",
+	Partial: "duplicatedPart",
+	// Read-only spellings of old catalogs the report layer still renders.
 	Extract: "extract",
 	Inclusion: "inclusion",
 	Alias: "alias",
 	Dropped: "dropped",
 });
 
-const KIND_LIST = Object.freeze([
-	KIND.Duplicate,
-	KIND.Partial,
-	KIND.Inclusion,
-	KIND.Alias,
-	KIND.Dropped,
-]);
+const KIND_LIST = Object.freeze([KIND.Duplicate, KIND.DuplicatedPart]);
 
 // ═══ 3a. The page's three kinds ═════════════════════════════════════════════
 // The report page asks one question — WHAT DO I DO WITH THIS — and answers it
 // with three words: the shape is copied (`duplicate`), one shape is reinvented
 // by several entities (`group`), or a shape is a fragment of a bigger one
-// (`partial`). The engine's KIND vocabulary above stays as it is (a CLI needs to
-// say "alias" and "filtered out"); the page folds it into the three rows.
+// (`partial`).
 const PAGE_KIND = Object.freeze({
 	Duplicate: "duplicate",
-	Group: "group",
-	Partial: "partial",
+	Group: "groupOfDuplicates",
+	Partial: "duplicatedPart",
 });
 
 const PAGE_KIND_LIST = Object.freeze([PAGE_KIND.Duplicate, PAGE_KIND.Group, PAGE_KIND.Partial]);
@@ -164,14 +182,13 @@ const pageKindOf = (kind) => {
 };
 
 // ═══ 3b. Severity of each finding KIND ══════════════════════════════════════
-// A KIND says WHAT the finding is; SEVERITY says HOW LOUD. The KIND no longer
-// implies the severity (a duplicate can be a warning, a partial an error — the
-// user's thresholds decide); this map only says which kinds are reportable at
-// all. An alias is reuse, not duplication, so it is OFF; a dropped pair is OFF.
+// A KIND says WHAT the finding is; SEVERITY says HOW LOUD. Both new kinds are
+// reportable; the legacy spellings are OFF (nothing produces them any more).
 const KIND_SEVERITY = Object.freeze({
 	[KIND.Duplicate]: TIER.Error,
-	[KIND.Partial]: TIER.Error,
+	[KIND.DuplicatedPart]: TIER.Error,
 	[KIND.Inclusion]: TIER.Error,
+	[KIND.Extract]: "off",
 	[KIND.Alias]: "off",
 	[KIND.Dropped]: "off",
 });
@@ -206,9 +223,11 @@ const severityOfTier = (tier) => TIER_SEVERITY[tier] ?? TIER.Warn;
 // ═══ 4. Sentence codes — the only source of any verdict/message ═════════════
 const CODE = Object.freeze({
 	Duplicate: "duplicate",
-	// The two verdicts the tool has: `duplicate` and `partial`. `Extract` stays as
-	// the READ-ONLY spelling of old catalogs — it renders the partial sentence,
-	// and nothing produces it any more.
+	// The two verdicts the tool has: `duplicate` and `duplicatedPart`. `Partial`
+	// and `Extract` stay as the READ-ONLY spellings of old catalogs.
+	DuplicatedPart: "duplicatedPart",
+	// A group of duplicates is ONE finding: this is its message id.
+	GroupOfDuplicates: "groupOfDuplicates",
 	Partial: "partial",
 	Extract: "extract",
 	Inclusion: "inclusion",
@@ -228,11 +247,21 @@ const CODE = Object.freeze({
 	Crash: "crash",
 });
 
+// ═══ 4a. The words a pair carries when a shared usage was removed ══════════
+// Two entities that only USE the same imported declaration are not copies of it.
+// When a verdict was compared without such a declaration, the report says so
+// once, with the SAME words in the terminal sentence and on the page.
+const EXCLUDED_USAGE = Object.freeze({
+	/** The page line, before the declaration names. */
+	Page: "Compared without shared usage: ",
+	/** The tail a verdict sentence carries after its category scores. */
+	Sentence: " — compared without shared usage: ",
+});
+
 // The tool's own name: the first word of a sentence the tool prints, and the tail
 // of the rule id ESLint reports under. cu and uu copy every text that names it,
 // so a text never bakes a package name into a path — it takes this as an argument.
 const TOOL = "entities-uniqueness";
-
 // The one prefix every warning carries, so a line on stderr is attributable.
 const WARN_PREFIX = `[${TOOL}] `;
 
@@ -242,42 +271,54 @@ const PLUGIN = "md-code-entities";
 // The rule id: the plugin namespace and the rule name.
 const RULE_ID = `${PLUGIN}/${TOOL}`;
 
-// The files the tool writes: the index it answers from, the compact catalog, and the
-// import graph of the same directory — a second file whose shape four tools share.
-const INDEX_FILE = "entities.sqlite";
-const CATALOG_FILE = "entities-catalog.json";
-const IMPORTS_FILE = "imports.sqlite";
+// The report bundle: its FILE NAME is an option (`bundleFile`); the folders around
+// it are this package's own layout, so they are spelled here once and joined in
+// `report/user-report/build/bundle.ts`.
+const BUNDLE_LAYOUT = Object.freeze({
+	dist: "dist",
+	report: "report",
+	userReport: "user-report",
+	build: "build",
+	source: "src",
+});
 
-// Where the index lives: a cache folder inside the linted project, so a repo never
-// tracks it and a clean checkout builds it on the first lint.
-const INDEX_DIR = `node_modules/.cache/md-code/${TOOL}`;
+/** The script that compiles that bundle: the sentence a missing bundle prints names it. */
+const BUNDLE_BUILD_SCRIPT = "scripts/build-report-bundle.mjs";
 
-// Where the catalog and the page go: one folder at the project root.
-const REPORTS_DIR = "reports";
-/** The schema version of `imports.sqlite`; see `IMPORTS_DDL` in `index/store.ts`. */
+/** The shape of what the index stores. Bump it whenever a stored record gains or loses a field. */
+const RECORD_VERSION = 4;
+
+/** Which `:`-separated field of a stored fingerprint names the record version:
+ *  `fingerprintOf` writes `<version>:<record>:<digest>`, so an index can be asked
+ *  whether its facts were written under the record shape this build parses. */
+const RECORD_VERSION_FIELD = 1;
+
+/** The record version a stored fingerprint names, or null when it names none (an
+ *  index written before the fingerprint carried one). Anything but the current
+ *  `RECORD_VERSION` means every stored fact came from another record shape. */
+const recordVersionOf = (fingerprint: string | null): string | null => {
+	const field = fingerprint === null ? undefined : fingerprint.split(":")[RECORD_VERSION_FIELD];
+
+	return typeof field === "string" && field.length > 0 ? field : null;
+};
+
+/** The schema version of the import graph; see `IMPORTS_DDL` in `index/store.ts`. */
 const IMPORTS_VERSION = 1;
 
 // The width of every hash this tool writes (a per-row fingerprint and the tool
-// fingerprint alike), and the folders the code hash of the tool's own build
-// never descends into. Both are storage decisions of THIS tool and are handed to
-// `@md-code/utils/hash` and `@md-code/utils/hash/node` as arguments.
+// fingerprint alike). A storage decision of THIS tool, handed to
+// `@md-code/utils/hash` and `@md-code/utils/hash/node` as an argument.
 const HASH_CHARS = 16;
-const CODE_SKIP_DIRS: readonly string[] = Object.freeze(["node_modules", "dist", "build", "out", "coverage"]);
 
-// ═══ 4b. The lint scope and the profiler's table ════════════════════════════
+// The suffixes the tool's OWN build output is hashed by (see `index/worker.ts`):
+// a statement about what `tsc` and the report bundler emit into `dist`, never
+// about the linted project's files.
+const DIST_EXTENSIONS: readonly string[] = Object.freeze([".js", ".json"]);
+
+// ═══ 4b. The profiler's table and the CLI's entry script ════════════════════
 // The entry script this package treats as "the CLI" (a rule may block its own
-// thread only there), the probe file the ignore question is asked about, and the
-// `files` pattern that matches every path — the floor that turns "no config"
-// into "an ignore pattern matched". All three are read by `corpus.ts`.
+// thread only there).
 const ESLINT_SCRIPT = "eslint.js";
-const PROBE_FILE = "probe.ts";
-const ANY_PATH = "**";
-
-// The folders ESLint itself never lints — the scope walk skips them by name,
-// before any config call — and the file suffix list that keeps every file the
-// walk meets (an empty suffix matches every name). Read by `corpus.ts`.
-const SCOPE_SKIP_DIRS: readonly string[] = Object.freeze(["node_modules", ".git"]);
-const SCOPE_FILE_SUFFIXES: readonly string[] = Object.freeze([""]);
 
 
 // The columns of the profile table, their alignment and the total row's label:
@@ -359,5 +400,5 @@ const STATE = Object.freeze({
 /** Is this word one `meta.state` may hold? Everything else is COLD. */
 const isIndexState = (value: string): value is IndexState => INDEX_STATES.includes(value as IndexState);
 
-export { SIGNAL, IDENTITY_SIGNALS, MEMBER_NOISE, SIGN, GROUP_SUGGESTION, GROUP_MIN_MEMBERS, methodSign, inheritSign, valueSign, SIGNAL_ORDER, GEOMETRY_SIGNAL, GEOMETRY_SIGNALS, TIER, TIER_ORDER, THRESHOLD_KEY_MEANINGS, KIND, KIND_LIST, PAGE_KIND, PAGE_KIND_LIST, pageKindOf, KIND_SEVERITY, severityOf, VERDICT_PRIORITY, verdictRank, TIER_SEVERITY, severityOfTier, CODE, TOOL, PLUGIN, WARN_PREFIX, RULE_ID, INDEX_FILE, CATALOG_FILE, IMPORTS_FILE, INDEX_DIR, REPORTS_DIR, IMPORTS_VERSION, HASH_CHARS, CODE_SKIP_DIRS, ESLINT_SCRIPT, PROBE_FILE, ANY_PATH, PROFILE_TABLE, SIDE, MARK, ROW, DIFF_CONTEXT, MAX_WORD_TOKENS, WORD_TOKEN_RE, ACTION, TONE, INDEX_STATES, STATE_COLD, STATE, isIndexState, SCOPE_FILE_SUFFIXES, SCOPE_SKIP_DIRS };
+export { SIGNAL, MEMBER_NOISE, SIGN, GROUP_SUGGESTION, methodSign, inheritSign, valueSign, SIGNAL_ORDER, CATEGORY, EVIDENCE_STATE, RULE, CATEGORY_RULES, VOCABULARY, TIER, TIER_ORDER, THRESHOLD_KEY_MEANINGS, KIND, KIND_LIST, PAGE_KIND, PAGE_KIND_LIST, pageKindOf, KIND_SEVERITY, severityOf, VERDICT_PRIORITY, verdictRank, TIER_SEVERITY, severityOfTier, CODE, EXCLUDED_USAGE, TOOL, PLUGIN, WARN_PREFIX, RULE_ID, BUNDLE_LAYOUT, BUNDLE_BUILD_SCRIPT, RECORD_VERSION, RECORD_VERSION_FIELD, recordVersionOf, IMPORTS_VERSION, HASH_CHARS, DIST_EXTENSIONS, ESLINT_SCRIPT, PROFILE_TABLE, SIDE, MARK, ROW, DIFF_CONTEXT, MAX_WORD_TOKENS, WORD_TOKEN_RE, ACTION, TONE, INDEX_STATES, STATE_COLD, STATE, isIndexState };
 export type { GroupSuggestion, IndexState, EnsureState };

@@ -59,7 +59,7 @@ describe("by folder", () => {
 
 		// Every folder the page names is a folder the report printed a finding for. Both
 		// spell their paths relative to the sheet, so no translation is needed.
-		const printed = byFolder(fixture.report.findings);
+		const printed = byFolder(fixture.findings);
 		for (const node of leaves) {
 			expect(printed.has(node.path), `folder ${node.path} is not in the CLI report`).toBe(true);
 		}

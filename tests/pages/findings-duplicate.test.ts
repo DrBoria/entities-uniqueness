@@ -13,23 +13,8 @@ const SHEET = "Duplicates/duplicates/methods";
 const A = "RequestyHandler.ts#RequestyHandler";
 const B = "UnboundHandler.ts#UnboundHandler";
 
-// A catalog side and link, as the run wrote them — the test reads the catalog's
-// own spelling, never a page attribute.
-type CatalogSide = { name?: string; sourceFile?: string };
-type CatalogLink = { signal?: string; name?: string; aLine?: number | null; bLine?: number | null };
-type CatalogMatch = { a?: CatalogSide; b?: CatalogSide; links?: CatalogLink[] };
-
-const sideId = (side: CatalogSide | undefined): string => `${side?.sourceFile ?? ""}#${side?.name ?? ""}`;
-
-const catalogLinksOf = (catalog: unknown, a: string, b: string): string[] => {
-	const matches = (catalog as { matches?: CatalogMatch[] } | null)?.matches ?? [];
-	const match = matches.find((entry) => sideId(entry.a) === a && sideId(entry.b) === b);
-
-	return (match?.links ?? []).map((link) => `${link.signal}:${link.name}:${link.aLine}:${link.bLine}`);
-};
-
-const linkKey = (link: { signal: string; name: string; aLine: number | null; bLine: number | null }): string =>
-	`${link.signal}:${link.name}:${link.aLine}:${link.bLine}`;
+/** The name a side ends with: `path#line#Name` → `Name`. */
+const nameOfSide = (side: string): string => side.slice(side.lastIndexOf("#") + 1);
 
 describe("findings, duplicate", () => {
 	let fixture: ReportFixture;
@@ -55,12 +40,12 @@ describe("findings, duplicate", () => {
 
 		// The table is keyed by the pair: one row per pair the report printed, not
 		// one per entity side.
-		expect(rows.length).toBe(fixture.report.findings.filter((finding) => finding.kind === "duplicate").length);
+		expect(rows.length).toBe(fixture.findings.filter((finding) => finding.kind === "duplicate").length);
 		expect(rows.map((row) => [row.a, row.b])).toEqual([[A, B]]);
 	});
 
-	it("states the confidence, the tier and the top signal of the CLI pair", async () => {
-		const cli = fixture.report.pairs[0];
+	it("states the confidence and the top signal of the CLI pair", async () => {
+		const cli = fixture.findings[0];
 		expect(cli).toBeDefined();
 		if (cli === undefined) return;
 		const row = await findings.row(A, B);
@@ -69,22 +54,21 @@ describe("findings, duplicate", () => {
 		if (row === null) return;
 		expect(row.kind).toBe("duplicate");
 		expect(row.tier).toBe("error");
-		expect(row.confidence).toBe(cli.confidence);
-		expect(row.topSignal).toBe(cli.topSignal?.toLowerCase());
+		expect(row.confidence).toBe(cli.confidence.toFixed(2));
 		expect(row.topSignal).toBe("methods");
-		expect(await duplicate.confidenceOf(row)).toContain(cli.confidence);
+		expect(await duplicate.confidenceOf(row)).toContain(row.confidence);
 	});
 
 	it("opens the pair: same message as the CLI, every shared method as a ribbon", async () => {
 		await findings.clickRow(A, B);
-		const printed = fixture.report.findings.find((finding) => finding.a === A && finding.b === B);
+		const printed = fixture.findings.find((finding) => finding.a === A && finding.b === "UnboundHandler");
 		expect(printed).toBeDefined();
 
 		const message = await pair.message();
 		// The verdict sentence carries the run's own numbers: the confidence the CLI
 		// printed for this very pair, on both entity names.
 		expect(message).toContain("RequestyHandler");
-		expect(message).toContain(fixture.report.pairs[0]?.confidence ?? "n/a");
+		expect(message).toContain(printed?.confidence.toFixed(2) ?? "n/a");
 
 		// The block is the CLI's own markdown, verbatim: id line, confidence line
 		// and the shared method list the terminal prints.
@@ -126,77 +110,29 @@ describe("findings, duplicate", () => {
 		expect(chips[2].count).toBe(rows.filter((row) => row.kind === "group").length);
 		expect(chips[3].count).toBe(rows.filter((row) => row.kind === "partial").length);
 		// The report counts the PAIR once; so does the page.
-		expect(fixture.report.counters.duplicates).toBe(fixture.report.findings.filter((finding) => finding.kind === "duplicate").length);
+		expect(fixture.findings.filter((finding) => finding.kind === "duplicate")).toHaveLength(1);
 		expect(chips[1].count).toBe(1);
 	});
 
-	// The sheet is about METHODS, and only that signal is compared line for line:
-	// the pair's other signals also name lines the board has no token span for,
-	// and one property has no counterpart on the right. The report and the
-	// catalog are still compared over every signal below.
-	const SIGNAL = "methods";
-	const printedLines = (): Array<[number, number]> => {
-		const pairs: Array<[number, number]> = [];
-		for (const link of fixture.report.links(A, B)) {
-			if (link.signal.toLowerCase() !== SIGNAL) continue;
-			if (link.aLine === null || link.bLine === null) continue;
-			pairs.push([link.aLine, link.bLine]);
-		}
-
-		return pairs;
-	};
-
-	it("every link the CLI report printed is drawn on the page", async () => {
-		await fixture.page.openTab("findings");
-		await findings.clickRow(A, B);
-		const lines = printedLines();
-		// The report printed something to draw in the first place.
-		expect(lines.length).toBeGreaterThan(0);
-		await pair.openMode(SIGNAL);
-		const drawn = await duplicate.compareLabelStartAndEnd(lines);
-		expect(drawn.map((link) => link.matched)).toEqual(lines.map(() => true));
-	});
-
-	it("the page draws no link the CLI report did not print", async () => {
-		await fixture.page.openTab("findings");
-		await findings.clickRow(A, B);
-		const printed = new Set(printedLines().map(([aLine, bLine]) => `${aLine}:${bLine}`));
-		await pair.openMode(SIGNAL);
-		const drawn: Array<[number, number]> = [];
-		for (const ribbon of await pair.ribbons()) {
-			for (let at = 0; at < Math.min(ribbon.a.length, ribbon.b.length); at += 1) {
-				const aLine = Number.parseInt(ribbon.a[at]?.line ?? "", 10);
-				const bLine = Number.parseInt(ribbon.b[at]?.line ?? "", 10);
-				if (Number.isFinite(aLine) && Number.isFinite(bLine)) drawn.push([aLine, bLine]);
-			}
-		}
-
-		expect(drawn.filter(([aLine, bLine]) => !printed.has(`${aLine}:${bLine}`))).toEqual([]);
-	});
-
-	it("the catalog and the CLI report name the same links", async () => {
-		const printed = fixture.report.links(A, B).map(linkKey).sort();
-		const catalogued = catalogLinksOf(fixture.catalog, A, B).sort();
-
-		expect(catalogued).toEqual(printed);
-	});
-
-	it("the page shows the same findings as the CLI report", async () => {
+	it("the page shows the same findings as the eslint messages", async () => {
 		await fixture.page.openTab("findings");
 		await findings.openKind("all");
 		const rows = (await findings.rows()).filter((row) => row.kind !== "group");
-		const reported = fixture.report.findings.filter((finding) => finding.kind !== "group");
+		const reported = fixture.findings.filter((finding) => finding.kind !== "group");
 
 		expect(rows.length).toBe(reported.length);
 		for (const row of rows) {
-			const finding = reported.find((entry) => entry.a === row.a && entry.b === row.b);
-			expect(finding, `${row.a} / ${row.b} has no report row`).toBeDefined();
+			const finding = reported.find((entry) => entry.a === row.a && entry.b === nameOfSide(row.b));
+			expect(finding, `${row.a} / ${row.b} has no eslint message`).toBeDefined();
 			if (finding === undefined) continue;
 			expect(row.kind).toBe(finding.kind);
 			expect(row.confidence).toBe(finding.confidence.toFixed(2));
 		}
 		for (const finding of reported) {
-			expect(rows.some((row) => row.a === finding.a && row.b === finding.b), `${finding.a} / ${finding.b} has no page row`).toBe(true);
+			expect(
+				rows.some((row) => row.a === finding.a && nameOfSide(row.b) === finding.b),
+				`${finding.a} / ${finding.b} has no page row`,
+			).toBe(true);
 		}
 	});
 

@@ -9,6 +9,7 @@ export default defineConfig({
 		// points at `dist`.
 		alias: {
 			"@md-code/entities-uniqueness/tests": fileURLToPath(new URL("./tests", import.meta.url)),
+			"@md-code/sections": fileURLToPath(new URL("../sections", import.meta.url)),
 		},
 	},
 	test: {

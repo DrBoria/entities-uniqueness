@@ -1,72 +1,74 @@
 "use strict";
 
-// MATCHER: the five signals, aggregated into one answer.
+// ── THE FIVE GROUPS, AS ONE LIST OF OBSERVATIONS ───────────────────────────
 //
-// This is the only entry point the decision-maker uses. `matchSignals` computes
-// every signal for a pair and blends them into one confidence; `hasEvidence`
-// says whether ANY signal had something to say. `name` rides in the evidence
-// (a name is part of a signature) but never gates: entities with no shape at
-// all still get the name they were compared by.
+// Each matcher says WHAT was compared; this module concatenates the five lists
+// and hands them to the generic engine. Nothing here scores, ranks or prunes: a
+// pair is compared in full, and `decide()` alone says whether it is a finding.
+//
+// The order is the report's order (properties, methods, signature, values,
+// inheritance) so the engine's decay groups and the printed sentence agree.
 
-import { DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
-import { IDENTITY_SIGNALS, SIGNAL } from "@md-code/entities-uniqueness/constants";
-import { score as inheritanceScore } from "./inheritance";
-import { score as methodsScore, shapeScore } from "./methods";
-import { nameScore, score as signatureScore } from "./signature";
-import { score as valuesScore } from "./values";
+import type { Observation, ScoringConfig } from "@md-code/utils/evidence/scoring";
 
-const round = (n: number): number => Math.round(n * 1000) / 1000;
+import { CATEGORY, EVIDENCE_STATE } from "@md-code/entities-uniqueness/constants";
+import { inheritanceObservations } from "@md-code/entities-uniqueness/matcher/inheritance";
+import type { HeritageContext } from "@md-code/entities-uniqueness/matcher/inheritance";
+import { memberNames, methodObservations, propertyObservations } from "@md-code/entities-uniqueness/matcher/methods";
+import { nameObservations } from "@md-code/entities-uniqueness/matcher/signature";
+import type { EntityLike } from "@md-code/entities-uniqueness/matcher/types";
+import { excludedTypeNames } from "@md-code/entities-uniqueness/matcher/usage";
+import { valueObservations } from "@md-code/entities-uniqueness/matcher/values";
 
-const present = (signal): boolean => Boolean(signal) && signal.hasEvidence !== false;
+/** What a pair needs to be compared: the corpus' heritage, the ignore list and the scoring config. */
+export interface MatchContext {
+	readonly heritage?: HeritageContext | null;
+	readonly ignoredMembers?: readonly string[];
+	readonly scoring?: ScoringConfig;
+}
 
-const signalsOf = (a, b, opts?) => ({
-	[SIGNAL.Properties]: shapeScore(a, b, opts),
-	[SIGNAL.Methods]: methodsScore(a, b, opts),
-	[SIGNAL.Signature]: signatureScore(a, b, opts),
-	[SIGNAL.Values]: valuesScore(a, b, opts),
-	[SIGNAL.Inheritance]: inheritanceScore(a, b, opts),
-	[SIGNAL.Name]: nameScore(a, b, opts),
-});
+/** Every observation of one pair, group by group. */
+const observationsOf = (a: EntityLike, b: EntityLike, context: MatchContext = {}): Observation[] => {
+	const rest = [
+		...methodObservations(a, b, context.ignoredMembers),
+		...nameObservations(a, b),
+		...valueObservations(a, b),
+		...inheritanceObservations(a, b, context.heritage ?? null),
+	];
+	// A shared imported type is a usage, not a copy — unless the pair is a copy in
+	// something else: then the declared-twice name is evidence, as the shape is.
+	// "Something else" is behaviour: methods, values, inheritance. The entity's own
+	// NAME (the signature category) is not — two class names that merely look alike
+	// say nothing about the shape declared under them.
+	const copiedElsewhere = rest.some(
+		(observation) =>
+			observation.category !== CATEGORY.Signature &&
+			(observation.state === EVIDENCE_STATE.Match || observation.state === EVIDENCE_STATE.Partial),
+	);
 
-/**
- * Blend one pair's signals into a confidence.
- *
- * The identity signals SHARE an identity budget: a pair is judged on the
- * evidence it has, so each signal that fired is re-normalised over the ones
- * that fired and the whole budget is spent on them — a shape with properties
- * and no methods is not punished for having no methods. A signal that fired
- * with no evidence at all (`hasEvidence === false`) is left out entirely.
- *
- * `name` is added on top of the budget, never instead of it: two identical
- * shapes called differently are still duplicates (duplication does not care
- * about the label), and two different shapes with a similar name are not.
- */
-const combine = (signals, rawWeights?) => {
-	const weights = { ...DEFAULTS.weights, ...(rawWeights || {}) };
-	const evidencing = IDENTITY_SIGNALS.filter((key) => present(signals[key]));
-	const budget = IDENTITY_SIGNALS.reduce((sum, key) => sum + (weights[key] ?? 0), 0);
-	const fired = evidencing.reduce((sum, key) => sum + (weights[key] ?? 0), 0);
-	const contributions: Record<string, number> = {};
-	let score = 0;
-	for (const key of evidencing) {
-		if (fired === 0) break;
-		const share = (weights[key] ?? 0) / fired;
-		contributions[key] = signals[key].score * share * budget;
-		score += contributions[key];
-	}
-	const name = present(signals[SIGNAL.Name]) ? signals[SIGNAL.Name].score : 0;
-	contributions[SIGNAL.Name] = name * (weights[SIGNAL.Name] ?? 0);
-	score += contributions[SIGNAL.Name];
-	return { score: round(score), contributions, evidencing };
+	return [...propertyObservations(a, b, context.ignoredMembers, copiedElsewhere), ...rest];
 };
 
-/** Every signal for one pair, blended. Called only by the decision-maker. */
-const matchSignals = (a, b, opts?) => {
-	const o = opts ?? {};
-	const evidence = signalsOf(a, b, o);
-	const blended = combine(evidence, o.weights);
-	const hasEvidence = Object.keys(evidence).some((key) => present(evidence[key]));
-	return { score: blended.score, hasEvidence, evidence };
+/** The observations of one category, for the kind's own reading of the shape. */
+const inCategory = (observations: readonly Observation[], category: string): Observation[] =>
+	observations.filter((observation) => observation.category === category);
+
+/** What the pairing is handed: the whole list, or nothing when it is empty. */
+interface Signals {
+	readonly observations: Observation[];
+	readonly valuesDiffer: boolean;
+	/** The shared imported types the pair was compared WITHOUT, as readable names. */
+	readonly excludedUsage: readonly string[];
+}
+
+/** The production path: every group, unconditionally. */
+const matchSignals = (a: EntityLike, b: EntityLike, context: MatchContext = {}): Signals => {
+	const observations = observationsOf(a, b, context);
+	const valuesDiffer = inCategory(observations, CATEGORY.Values).some(
+		(observation) => observation.state === "mismatch" || observation.state === "partial",
+	);
+
+	return { observations, valuesDiffer, excludedUsage: excludedTypeNames(memberNames(a, context.ignoredMembers), memberNames(b, context.ignoredMembers)) };
 };
 
-export { combine, matchSignals };
+export { inCategory, matchSignals, observationsOf };

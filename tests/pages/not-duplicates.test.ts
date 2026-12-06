@@ -28,8 +28,8 @@ describe("not duplicates", () => {
 	});
 
 	it("reports nothing for a near miss even when it is filtered for", async () => {
-		expect(nearMiss.report.findings).toEqual([]);
-		expect(nearMiss.report.pairs.length).toBe(0);
+		expect(nearMiss.findings).toEqual([]);
+		expect(nearMiss.messages).toHaveLength(0);
 		const findings = createFindings(nearMiss.page);
 		await nearMiss.page.openTab("findings");
 		await findings.openKind("duplicate");
@@ -49,7 +49,7 @@ describe("not duplicates", () => {
 	});
 
 	it("reports no partial where the two shapes share no member", async () => {
-		expect(disjoint.report.findings).toEqual([]);
+		expect(disjoint.findings).toEqual([]);
 		const findings = createFindings(disjoint.page);
 		await disjoint.page.openTab("findings");
 		await findings.openKind("all");

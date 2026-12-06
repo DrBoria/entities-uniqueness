@@ -12,7 +12,7 @@
 //   { kind: "object", entries: {...} }  key order does NOT matter
 //   { kind: "function" }                a marker — bodies are never compared
 //   { kind: "opaque", text }            legacy: a comparable text leaf (kept so
-//                                       an old serialized catalog still walks)
+//                                       an already stored fact still walks)
 //   { kind: "unresolved", text }        a value we could NOT obtain (a reference
 //                                       to a parameter, a call, a dynamic
 //                                       expression, an external package without
@@ -30,7 +30,7 @@
 // call result, function, external source), the leaf is `unresolved` and the
 // values matcher throws it away instead of matching it by name.
 //
-// The tree is data, not code: it is safe to serialize into the catalog.
+// The tree is data, not code: it is safe to serialize into the stored facts.
 
 import { SyntaxKind } from "ts-morph";
 

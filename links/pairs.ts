@@ -2,14 +2,15 @@
 
 // ONE COMPUTATION FOR EVERY CONSUMER. The build phase resolves each verdict's
 // semantic links ONCE, with the same `analyze` and the same `linksBySignal` the
-// page used to call itself, and hands the answer to all three artifacts: the
-// markdown report prints it, the catalog stores it, the page draws it. No screen
+// page used to call itself, and hands the answer to every artifact that reads
+// it: the markdown report prints it, the page draws it. No screen
 // resolves a link of its own — a second computation is a second truth.
 
 import * as path from "node:path";
 
 import { analyze } from "@md-code/entities-uniqueness/report/matchers/index";
 import { spanOf } from "@md-code/entities-uniqueness/report/user-report/data/source";
+import type { ScoringConfig } from "@md-code/utils/evidence/scoring";
 
 import { linksBySignal } from "./by-signal";
 import { linksTable, pairKeyOf, type LinksBySignal, type PairLink, type PairSide } from "./table";
@@ -21,11 +22,11 @@ export interface PairFacts {
 	readonly analysis: Readonly<Record<string, unknown>>;
 	/** The semantic links per signal, as `linksBySignal` answered them. */
 	readonly links: LinksBySignal;
-	/** The same links flat, as the report prints and the catalog stores them. */
+	/** The same links flat, as the report prints them. */
 	readonly table: readonly PairLink[];
 }
 
-/** One side of a verdict: the catalog's own spelling of a pair end. */
+/** One side of a verdict: the report's own spelling of a pair end. */
 export interface MatchSide extends PairSide {
 	readonly line?: number;
 	readonly endLine?: number;
@@ -50,6 +51,7 @@ export interface PairLinksInput {
 	readonly entities: readonly PairEntity[];
 	readonly ignoredMembers?: readonly string[];
 	readonly tuning?: Readonly<Record<string, unknown>>;
+	readonly scoring?: ScoringConfig;
 }
 
 const absolute = (root: string, rel: string): string => (path.isAbsolute(rel) ? rel : path.resolve(root, rel));
@@ -65,6 +67,7 @@ export const collectPairFacts = ({
 	entities,
 	ignoredMembers = [],
 	tuning = {},
+	scoring,
 }: PairLinksInput): Map<string, PairFacts> => {
 	const candidates = new Map(entities.map((entity) => [`${entity.sourceFile}#${entity.name}`, entity]));
 	const all = [...candidates.values()];
@@ -83,7 +86,7 @@ export const collectPairFacts = ({
 
 		return value;
 	};
-	const opts = { ignoredMembers: [...ignoredMembers], tuning, entities: all };
+	const opts = { ignoredMembers: [...ignoredMembers], tuning, entities: all, ...(scoring === undefined ? {} : { scoring }) };
 	const facts = new Map<string, PairFacts>();
 	for (const match of matches) {
 		const leftEntity = candidates.get(`${match.a.sourceFile ?? match.a.path}#${match.a.name}`);

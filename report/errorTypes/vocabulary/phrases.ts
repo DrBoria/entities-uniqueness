@@ -13,17 +13,17 @@ const fill = (template, vars) =>
 
 const PHRASES = {
 	// ── Verdicts ────────────────────────────────────────────────────────────
-	duplicate: "{left} repeats {right} — {confidence} confidence that these are the same shape.",
-	extract: "{left} and {right} share a large part of their shape — {confidence}. A shared type is worth extracting.",
+	duplicate: "{left} repeats {right} — score {confidence} that these are the same shape.",
+	extract: "{left} and {right} share a large part of their shape — score {confidence}. A shared type is worth extracting.",
 	// No separate template for a below-threshold pair: below the warn cut a pair
 	// is not a finding at all, and every legacy code renders the partial sentence.
-	inclusion: "{child} is contained in {parent} — {confidence}. The smaller shape can reuse the larger one.",
+	inclusion: "{child} is contained in {parent} — score {confidence}. The smaller shape can reuse the larger one.",
 	alias: "{left} is an alias of {right} — inheritance, not duplication. The shape is already shared.",
 
 	// ── Why it matched ──────────────────────────────────────────────────────
-	headline: "{confidence} confidence — {top} contributes {share} of it.",
-	signal: "{label} agrees at {score} ({weight} of the verdict) — it compares {what}.",
-	signalDisagrees: "{label} agrees only at {score} ({weight} of the verdict) — it compares {what}.",
+	headline: "score {confidence} — {top} contributes {share} of it.",
+	signal: "{label} agrees at {score} · weight {weight} — it compares {what}.",
+	signalDisagrees: "{label} agrees only at {score} · weight {weight} — it compares {what}.",
 	signalOff: "{label} has no evidence for this pair, its weight was redistributed.",
 
 	// ── Fast-path explanations (entities has no vetoes) ─────────────────────
@@ -34,7 +34,7 @@ const PHRASES = {
 	fastIdentical: "The two shapes are identical (every shared property agrees in type) — treated as a duplicate.",
 	valuesOnly: "Neither side has structural identity — the shared values ARE the verdict, graded directly.",
 	valuesDiffer: "The two hold different values, so a shared shape alone is not a duplicate.",
-	vetoFloor: "Confidence {confidence} is under the {threshold} floor for the tier.",
+	vetoFloor: "Score {confidence} is under the {threshold} floor for the tier.",
 
 	// ── The pair's semantic links, as one terminal line ─────────────────────
 	// `links  Methods: get 2↔2, has 3↔3 · Properties: label 5↔5` — the signals
@@ -47,7 +47,7 @@ const PHRASES = {
 	linksMissing: "—",
 
 	// ── The number itself ───────────────────────────────────────────────────
-	confidence: "confidence {confidence} ({signals})",
+	confidence: "score {confidence} ({signals})",
 
 	// ── Why a pair was dismissed (the filters) ──────────────────────────────
 	filtered: "{left} and {right} were filtered out — {reason}",

@@ -6,7 +6,7 @@
 // the id printed next to it.
 //
 // Layers: the verdicts (duplicate → partial), then — when verbose — what a
-// filter explained away and the cataloged entities.
+// filter explained away and the rest of the analysed entities.
 //
 // Entities compares all pairs symmetrically ({a, b}); there is no canonical
 // folder, so unlike utils there is no app-vs-utils split.
@@ -73,7 +73,7 @@ const verdictRows = (rows) =>
 		loc(f.left),
 		`${f.right?.name ?? "—"}`,
 		loc(f.right),
-		`${f.confidence != null ? f.confidence.toFixed(2) : "—"}`,
+		`${(f.score ?? f.confidence) != null ? (f.score ?? f.confidence).toFixed(2) : "—"}`,
 		topSignalOf(f.decision)?.label ?? "—",
 		f.fix?.text ?? "",
 	]);
@@ -167,14 +167,14 @@ const linksLineOf = (finding, opts): string | null => {
 };
 
 // The same block, plus the row the table carries above it: the id, the two names
-// with their locations, the confidence and the signal that decided it. This is
+// with their locations, the score and the signal that decided it. This is
 // the whole console entry for one finding, as a single string.
 const findingText = (f, candidates = new Map(), opts = {}) => {
 	const top = topSignalOf(f.decision);
 	const head = [
 		`\`${f.id}\``,
 		`${f.left?.name ?? "—"}  ${loc(f.left)}  →  ${f.right?.name ?? "—"}  ${loc(f.right)}`,
-		`confidence ${f.confidence != null ? f.confidence.toFixed(2) : "—"}${top ? ` · top signal ${top.label}` : ""}`,
+		`score ${(f.score ?? f.confidence) != null ? (f.score ?? f.confidence).toFixed(2) : "—"}${top ? ` · top signal ${top.label}` : ""}`,
 		"",
 	];
 
@@ -182,14 +182,16 @@ const findingText = (f, candidates = new Map(), opts = {}) => {
 };
 
 const renderTier = (tier, findings, candidates, opts) => {
-	const rows = findings.filter((f) => f.tier === tier).sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0));
+	const rows = findings
+		.filter((f) => f.tier === tier)
+		.sort((a, b) => ((b.score ?? b.confidence) ?? 0) - ((a.score ?? a.confidence) ?? 0));
 	if (rows.length === 0) return [];
 	const lines = [];
 	lines.push(`## ${TIER_LABEL[tier]} (${rows.length})`);
 	lines.push("");
 	lines.push(
 		...table(
-			["Id", "Entity A", "Location", "Entity B", "Location", "Confidence", "Top signal", "Fix"],
+			["Id", "Entity A", "Location", "Entity B", "Location", "Score", "Top signal", "Fix"],
 			verdictRows(rows),
 		),
 	);
@@ -236,7 +238,7 @@ const renderAliases = (findings) => {
 
 // The duplicate trees and shared-entity candidates the page's Trees view draws.
 // The extract list can run into the tens of thousands; the strongest are shown
-// and the rest pointed at the catalog, exactly as the page does.
+// and the rest left out, exactly as the page does.
 const SHARED_ENTITY_TOP = 50;
 
 const renderTree = (node, depth) => {
@@ -273,7 +275,7 @@ const renderTrees = (trees) => {
 		}
 		if (trees.extracts.length > top.length) {
 			lines.push("");
-			lines.push(`_…and ${trees.extracts.length - top.length} more (see the catalog for the full list)._`);
+			lines.push(`_…and ${trees.extracts.length - top.length} more not listed here._`);
 		}
 		lines.push("");
 	}
@@ -357,7 +359,7 @@ const renderNotices = (notices) => {
 	return lines.join("\n");
 };
 
-// `verbose` keeps the filtered-out section and the full catalog. `notices` are
+// `verbose` keeps the filtered-out section and the full list. `notices` are
 // the caveats the run collected; the caller passes them in so both artifacts show
 // the SAME ones. Every tab the page draws has a section here: the verdict tiers
 // (with each matcher's own lines), aliases, the duplicate

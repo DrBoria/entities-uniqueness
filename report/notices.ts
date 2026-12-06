@@ -29,11 +29,14 @@ const indexBuildFailed = (reason?: string | null): string =>
 const indexMisconfigured = (problem: string, tool: string): string =>
 	`${tool}: the index is not usable — ${problem}; this file is not checked until it is rebuilt`;
 
-/** The build's progress line: what is in scope and how much of it is new. */
-const indexScope = (files: number, toParse: number): string => `index: ${files} file(s) in scope, ${toParse} to parse`;
+// THE RULE IS ON AND ESLINT LISTS NOTHING: a config error, not a clean workspace.
+// An empty index would make every file read as "no duplicates" — the one answer a
+// user cannot tell from "nothing was checked".
+const scopeMatchesNothing = (root: string): string =>
+	`the rule is enabled but ESLint lists no file for the project ${root} — the ESLint config that applies there matches nothing; fix that config`;
 
-/** The build's summary line, under the one prefix its stderr lines carry. */
-const indexSummary = (summary: string): string => `index: ${summary}`;
+const canonNamesNoFile = (folders: readonly string[], option: string): string =>
+	`${option} names no file ESLint would lint: ${folders.join(", ")} — the ESLint config that applies to it lists nothing; fix that config or the folder`;
 
 const NOTICES = [];
 
@@ -67,14 +70,14 @@ const resetNotices = () => {
 };
 
 export {
+	canonNamesNoFile,
 	indexBuildFailed,
 	indexBuilding,
 	indexMisconfigured,
-	indexScope,
-	indexSummary,
 	notice,
 	noticed,
 	peekNotices,
 	resetNotices,
+	scopeMatchesNothing,
 	takeNotices,
 };

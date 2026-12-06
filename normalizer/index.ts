@@ -122,6 +122,16 @@ const identityOfTypeNode = (typeNode: any) => {
 	}
 };
 
+// The declaration a property's TYPE names, unless that declaration IS the entity:
+// a property typed with another entity's declaration is a USE of it, not a copy.
+const propertyTypeIdentity = (typeNode: unknown, entityNode: unknown, sourceFile: unknown): { file: string; pos: number } | null => {
+	const identity = identityOfTypeNode(typeNode);
+	if (!identity) return null;
+	const own = call(entityNode, "getStart");
+
+	return identity.file === call(sourceFile, "getFilePath") && identity.pos === own ? null : identity;
+};
+
 // Canonical type string for the value a node expression holds.
 const inferType = (node) => {
 	try {
@@ -276,9 +286,13 @@ const extractClassLike = (node, { name, exported, sourceFile, isInterface }) => 
 			// it into the canonical type so both spellings compare equal.
 			if (call(member, "hasQuestionToken") && !type.endsWith("?")) type = `${type}?`;
 			const words = (call(member, "getModifiers") || []).map((x) => x.getText());
+			const identity = propertyTypeIdentity(typeNode, node, sourceFile);
 			properties.push({
 				name: pName,
 				type,
+				// The declaration the type names, when it is another entity's: two
+				// properties typed with ONE imported declaration only use it.
+				...(identity ? { typeIdentity: identity } : {}),
 				// The declaration line: the view anchors the highlight here, not on
 				// an earlier mention of the name in a doc comment above it.
 				line: lineOf(member, sourceFile),
@@ -318,9 +332,11 @@ const extractClassLike = (node, { name, exported, sourceFile, isInterface }) => 
 			const gName = call(member, "getName");
 			if (!gName) continue;
 			const typeNode = call(member, "getReturnType");
+			const identity = propertyTypeIdentity(typeNode, node, sourceFile);
 			properties.push({
 				name: gName,
 				type: typeNode ? canon(typeNode, "object") : "object",
+				...(identity ? { typeIdentity: identity } : {}),
 				line: lineOf(member, sourceFile),
 				readonly: true,
 			});
@@ -340,7 +356,8 @@ const extractClassLike = (node, { name, exported, sourceFile, isInterface }) => 
 				const pName = call(prm, "getName");
 				if (!pName) continue;
 				const typeNode = call(prm, "getTypeNode");
-				properties.push({ name: pName, type: typeNode ? canonicalType(typeNode) || "object" : "object" });
+				const identity = propertyTypeIdentity(typeNode, node, sourceFile);
+				properties.push({ name: pName, type: typeNode ? canonicalType(typeNode) || "object" : "object", ...(identity ? { typeIdentity: identity } : {}) });
 			}
 		}
 	}
@@ -442,7 +459,8 @@ const extractTypeAlias = (node, { name, exported, sourceFile }) => {
 				// `Record<number, X>` maps are keyed by numeric id — the keys
 				// are data, not shape (mirrors objectLiteralMembers).
 				if (/^Record<\s*number\b/.test(t)) continue;
-				properties.push({ name: pName, type: t, line: lineOf(member, sourceFile) });
+				const identity = propertyTypeIdentity(tNode, node, sourceFile);
+				properties.push({ name: pName, type: t, ...(identity ? { typeIdentity: identity } : {}), line: lineOf(member, sourceFile) });
 			} else if (mk === SyntaxKind.MethodSignature) {
 				const mName = call(member, "getName");
 				if (!mName) continue;

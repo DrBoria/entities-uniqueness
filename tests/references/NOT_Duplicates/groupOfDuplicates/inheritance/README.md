@@ -1,6 +1,6 @@
 # inheritance / groupOfDuplicates
 
-Source: `packages/components/atoms`, run `.artifacts/accept/eu` over
+Source: `packages/components/atoms`, taken from an accept run over
 `packages/components/atoms`.
 
 - `Separator` — `packages/components/atoms/Separator/index.tsx:5` (`interface SeparatorProps`)

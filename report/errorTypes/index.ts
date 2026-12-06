@@ -23,6 +23,7 @@
 // asymmetry. The two sides are just A and B; there is no "canonical folder".
 
 import { kindOf, severityBadge } from "./vocabulary/labels";
+import { pairMessageOf } from "@md-code/entities-uniqueness/report/findings";
 import { render, kindOfCode } from "./codes";
 import { explain } from "./explain";
 import { effectiveMembers } from "@md-code/entities-uniqueness/report/matchers/effective";
@@ -39,7 +40,6 @@ const place = (entity) => ({
 });
 
 const conf = (value) => (Number.isFinite(value) ? value.toFixed(2) : "n/a");
-const pct = (value) => (Number.isFinite(value) ? `${Math.round(value * 100)}%` : "n/a");
 
 const finding = ({
 	id,
@@ -111,20 +111,26 @@ const pairFinding = (match, opts = {}) => {
 				? asks.extractType(left, right, match.decision.shared ?? [])
 				: asks.none();
 
-	return finding({
+	const built = finding({
 		id: `${code}:${left.path}#${left.name}=>${right.path}#${right.name}`,
 		code,
 		params: {
 			left: `\`${left.name}\``,
 			right: `\`${right.name}\``,
-			confidence: `${conf(decision.confidence)} (${pct(decision.confidence)})`,
+			confidence: conf(decision.score),
 		},
 		left: { ...left, side: SIDE.A },
 		right: { ...right, side: SIDE.B },
 		fix,
 		decision,
-		evidence: { reason: match.reason },
+		// The shared imported types the score was compared WITHOUT: the page states
+		// them under the pair, with the same words the sentence carries.
+		evidence: { reason: match.reason, excluded: match.decision.excluded },
 	});
+
+	// THE PAGE PRINTS THE RULE'S SENTENCE, NOT ONE OF ITS OWN: the CLI block and the
+	// ESLint message are the same string, by construction.
+	return { ...built, message: pairMessageOf(match) };
 };
 
 const droppedFinding = (dropped, opts = {}) => {
@@ -165,4 +171,4 @@ const describeComp = (comp) => {
 	return out;
 };
 
-export { describeComp, pairFinding, droppedFinding, place, conf, pct };
+export { describeComp, pairFinding, droppedFinding, place, conf };

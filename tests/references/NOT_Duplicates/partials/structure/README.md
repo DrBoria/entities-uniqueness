@@ -1,6 +1,6 @@
 # structure / partials
 
-Source: `packages/components/atoms`, run `.artifacts/accept/eu` over
+Source: `packages/components/atoms`, taken from an accept run over
 `packages/components/atoms`.
 
 - `Stat/StatProps` — `packages/components/atoms/Stat/index.tsx:6` (`interface StatProps`)

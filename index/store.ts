@@ -38,7 +38,7 @@ import type { ImportName, ResolvedEdge } from "@md-code/utils/import-graph";
 import { DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
 import { IMPORTS_VERSION, STATE_COLD, isIndexState } from "@md-code/entities-uniqueness/constants";
 import type { IndexState } from "@md-code/entities-uniqueness/constants";
-import type { ScopeEntry } from "@md-code/entities-uniqueness/index/corpus";
+import type { ScopeEntry } from "@md-code/entities-uniqueness/scope/rules";
 
 /** The connection the whole file takes first: `node:sqlite`'s handle. */
 type Db = DatabaseSync;
@@ -55,10 +55,17 @@ export type PairRecord = {
 	confidence: number;
 	tier: string;
 	reason: string;
+	/** What the pair IS (`duplicate` | `duplicatedPart`), so a row keeps its kind. */
+	kind: string | null;
 };
 
-/** The schema version this build writes; see `ensureSchema`. */
-const VERSION = 3;
+/**
+ * The schema version this build writes; see `ensureSchema`. Bumped to 6 when the
+ * stored verdict started carrying the shared imported types it was compared
+ * without: a row an older build wrote cannot be read back as that decision, so
+ * `discardForeign` deletes the file instead of migrating it.
+ */
+const VERSION = 6;
 
 // The row shapes this tool stores — the columns of the tables whose DDL is
 // below.
@@ -117,6 +124,7 @@ CREATE TABLE IF NOT EXISTS eu_pairs (
 	confidence REAL,
 	tier TEXT,
 	reason TEXT,
+	kind TEXT,
 	PRIMARY KEY (a, b)
 );
 CREATE TABLE IF NOT EXISTS eu_findings (
@@ -269,6 +277,12 @@ const clearStale = (db: Db, paths: string[]): void => {
 	for (const path_ of paths) stmt(db, "UPDATE manifest SET stale = 0 WHERE path = ?").run(path_);
 };
 
+/** Mark EVERY manifest row stale: the index was written under another record
+ *  shape, so no stored fact may be reused. `stale = 1` is exactly what
+ *  `diffManifest` reads as "re-parse", so the next build parses every file even
+ *  though none of them changed. The blobs stay until they are replaced. */
+const markAllStale = (db: Db): number => Number(stmt(db, "UPDATE manifest SET stale = 1").run().changes);
+
 const factValues = (row: FactRow) => [row.path, Math.round(row.mtimeMs), row.size, row.fingerprint, row.blob];
 
 const putFacts = (db: Db, rows: FactRow[]): void => {
@@ -372,8 +386,8 @@ const entitiesOf = (db: Db, paths: string[]): { path: string; entities: unknown[
 const putPairs = (db: Db, rows: PairRecord[]): void => {
 	insertMany(
 		db,
-		"INSERT OR REPLACE INTO eu_pairs (a, b, filter, signals, confidence, tier, reason) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		rows.map((row) => [row.a, row.b, row.filter, row.signals, row.confidence, row.tier, row.reason]),
+		"INSERT OR REPLACE INTO eu_pairs (a, b, filter, signals, confidence, tier, reason, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		rows.map((row) => [row.a, row.b, row.filter, row.signals, row.confidence, row.tier, row.reason, row.kind]),
 	);
 };
 
@@ -383,7 +397,7 @@ const clearPairs = (db: Db): void => {
 
 /** Every judged pair, strongest first — the report folds these into groups. */
 const pairsOf = (db: Db): PairRecord[] =>
-	stmt(db, "SELECT a, b, filter, signals, confidence, tier, reason FROM eu_pairs ORDER BY confidence DESC, a, b")
+	stmt(db, "SELECT a, b, filter, signals, confidence, tier, reason, kind FROM eu_pairs ORDER BY confidence DESC, a, b")
 		.all()
 		.map((row) => ({
 			a: String(row.a),
@@ -393,6 +407,7 @@ const pairsOf = (db: Db): PairRecord[] =>
 			confidence: Number(row.confidence ?? 0),
 			tier: String(row.tier ?? ""),
 			reason: String(row.reason ?? ""),
+			kind: row.kind === null || row.kind === undefined ? null : String(row.kind),
 		}));
 
 /** One stored group of duplicates: the members and the pairs as JSON. */
@@ -681,6 +696,7 @@ export {
 	getState,
 	hasStale,
 	importersOf,
+	markAllStale,
 	open,
 	openImports,
 	orderOf,
