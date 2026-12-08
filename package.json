@@ -47,6 +47,7 @@
 	},
 	"dependencies": {
 		"@md-code/utils": "workspace:^",
+		"@md-code/eslint-plugin": "workspace:^",
 		"@reduxjs/toolkit": "^2.13.0",
 		"class-validator": "^0.15.1",
 		"minimatch": "^9.0.4",

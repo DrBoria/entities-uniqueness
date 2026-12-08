@@ -4,29 +4,22 @@
 // (index/workflow.ts) and answers from the database it leaves behind.
 
 import * as path from "node:path";
-import { createRequire } from "node:module";
-
-// The graph is built with the plain TypeScript package, the same one `node/imports`
-// resolves: ts-morph carries its own copy, and SyntaxKind values differ between them.
-import * as ts from "typescript";
 
 import { chunkRanges } from "@md-code/utils/parallelism";
 import { heapBudget, memoryWatch } from "@md-code/utils/process";
-import { readSource, relPosix, walk } from "@md-code/utils/fs";
-import { hashJson } from "@md-code/utils/hash";
-import type { DigestFn, Json } from "@md-code/utils/hash";
-import { digest, hashSnapshot } from "@md-code/utils/hash/node";
-import { compilerOptionsOf, resolveImports, scanModule } from "@md-code/utils/import-graph";
+import { readSource } from "@md-code/utils/fs";
+import { digest } from "@md-code/utils/hash/node";
+import { ensureGraph } from "@md-code/utils/import-graph";
 import { createProfiler } from "@md-code/utils/profiler";
-import { closeQuiet, stmt, tx as transaction } from "@md-code/utils/index";
+import { stmt, tx as transaction } from "@md-code/utils/index";
 import { workerEntry } from "@md-code/utils/chain/node";
+import { createProgress } from "@md-code/eslint-plugin/progress";
 
 import { DEFAULT_SEVERITY, DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
-import { CODE, DIST_EXTENSIONS, HASH_CHARS, IMPORTS_VERSION, KIND, PAGE_KIND, RECORD_VERSION, STATE, TOOL, pageKindOf, recordVersionOf } from "@md-code/entities-uniqueness/constants";
+import { CODE, HASH_CHARS, KIND, PAGE_KIND, RECORD_VERSION, STATE, TOOL, pageKindOf, recordVersionOf } from "@md-code/entities-uniqueness/constants";
 import { dedupPairs } from "@md-code/entities-uniqueness/decision-maker";
 import type { Match } from "@md-code/entities-uniqueness/decision-maker";
 import { applyFilters } from "@md-code/entities-uniqueness/filter/index";
-import * as pkg from "@md-code/entities-uniqueness/package.json";
 import { RULE_ID, findingsOf, flatten, pairRows } from "@md-code/entities-uniqueness/report/findings";
 import { groupConnectionsOf, groupMessageOf } from "@md-code/entities-uniqueness/report/group-message";
 import { groupOfDuplicates, groupRecords } from "@md-code/entities-uniqueness/report/groups";
@@ -37,8 +30,7 @@ import { collectPairFacts } from "@md-code/entities-uniqueness/links/index";
 import { pairKeyOf } from "@md-code/entities-uniqueness/links/table";
 import { canonNamesNoFile, scopeMatchesNothing } from "@md-code/entities-uniqueness/report/notices";
 import { writeReport } from "@md-code/entities-uniqueness/report/write";
-import { folderEntriesOf, lintedFiles } from "@md-code/entities-uniqueness/scope/index";
-import { scopeOf } from "@md-code/entities-uniqueness/scope/rules";
+import { folderEntriesOf, lintedFiles, scopeOf } from "@md-code/eslint-plugin/scope";
 
 import { pairsToCompare, signRowsOf } from "./signs";
 import { claimBuild } from "./builder";
@@ -46,8 +38,8 @@ import { comparePairs, corpusOf, entityRecords, fingerprintOf, pairInputs, resol
 import { storedReport } from "./warm";
 import {
 	allFacts, allSignKeys, clearFindings, clearGroups, clearPairs, clearStale, componentsOf, diffManifest, dropFacts,
-	getMeta, getState, markAllStale, open, openImports, pathsOf, putFacts, putFindings, putGroups, putPairs, setHeartbeat,
-	setMeta, setProgress, setState, signRows, syncImports, writeSigns,
+	getMeta, getState, markAllStale, open, pathsOf, putFacts, putFindings, putGroups, putPairs, setHeartbeat,
+	setMeta, setProgress, setState, signRows, writeSigns,
 } from "./store";
 
 /** The names of every method, sorted: one cheap change detector for the build. */
@@ -89,81 +81,6 @@ const entityLinesOf = (matches: readonly Match[]): Map<string, number> => {
 	return lines;
 };
 
-/** The walk a code hash applies: a directory in, the files it lists out. */
-type CodeWalk = (dir: string, options: { exts: readonly string[]; ignoreDirs: readonly string[] }) => string[];
-
-/** A content hash of a tree, injected by the caller. */
-type CodeHashFn = (options: {
-	dirs: readonly string[];
-	exts?: readonly string[];
-	skipDirs: readonly string[];
-	walk: CodeWalk;
-	platform: string;
-	chars: number;
-}) => string;
-
-/** What this tool's fingerprint is computed from. */
-type ToolFingerprintArgs = {
-	// The version of the tool, so an upgrade invalidates stored facts.
-	version: string;
-	// The tool's config, hashed with `hashJson`: key order does not matter.
-	options: Json;
-	// The directories holding the tool's own code.
-	codeDirs: readonly string[];
-	// Extensions to include from those directories; all files when omitted.
-	exts?: readonly string[];
-	// Folder names the code walk never descends into.
-	skipDirs: readonly string[];
-	// The walker that lists the code files.
-	walk: CodeWalk;
-	// The platform whose path rules spell the snapshot keys.
-	platform: string;
-	// Hex characters kept of the options hash and the code hash.
-	chars: number;
-	// The digest the options are hashed with.
-	digest: DigestFn;
-	// The content hash the code tree is hashed with.
-	hashSnapshot: CodeHashFn;
-};
-
-// The tool's own fingerprint: version, options hash and code hash, joined.
-// Those are the three inputs that can change its facts without the file changing.
-const toolFingerprint = (args: ToolFingerprintArgs): string =>
-	`${args.version}:${hashJson(args.options, args.chars, args.digest)}:${args.hashSnapshot({
-		dirs: args.codeDirs,
-		exts: args.exts,
-		skipDirs: args.skipDirs,
-		walk: args.walk,
-		platform: args.platform,
-		chars: args.chars,
-	})}`;
-
-// The tool's OWN build output — the folder `tsc` and the report bundler emit into.
-// It is resolved from this package's manifest, never guessed from the cwd, and the
-// hash is limited to the two extensions in `DIST_EXTENSIONS`; nothing here describes the
-// linted project's files.
-const DIST_DIR = path.resolve(
-	path.dirname(createRequire(__filename).resolve("@md-code/entities-uniqueness/package.json")),
-	"dist",
-);
-
-// The graph is stale for the same reasons the index is: the code that scans, the
-// tsconfig that resolves, or any file of the scope. Stats are enough — a file whose
-// mtime and size did not move has the same imports.
-const importsFingerprint = (o, entries) =>
-	toolFingerprint({
-		version: `${IMPORTS_VERSION}:${pkg.version}`,
-		options: { tool: TOOL, tsconfig: o.tsconfig, scope: entries.map((entry) => [entry.path, Math.round(entry.mtimeMs), entry.size]) },
-		codeDirs: [DIST_DIR],
-		exts: DIST_EXTENSIONS,
-		skipDirs: [],
-		walk,
-		platform: process.platform,
-		chars: HASH_CHARS,
-		digest,
-		hashSnapshot,
-	});
-
 /**
  * THE GRAPH BEFORE THE PARSE. `imports.sqlite` answers which file imports which, so the
  * normalize phase can parse an island leaves-first instead of in manifest order — an
@@ -173,53 +90,11 @@ const importsFingerprint = (o, entries) =>
  * says whether it is alive) rather than duplicated.
  */
 const ensureImports = (db, o, entries) => {
-	const fingerprint = importsFingerprint(o, entries);
-	const handle = openImports(o.importsFile);
-	const importsDb = handle.db;
-	const ready = () => getState(importsDb) === STATE.Ready && getMeta(importsDb, "fingerprint") === fingerprint && getMeta(db, "importsFingerprint") === fingerprint;
-	if (ready()) return { db: importsDb, changed: [], close: () => closeQuiet(handle) };
-	// No wait for another process: a graph someone else is building is their job,
-	// and this worker owns the one it was asked for. Starting here is cheaper than
-	// sleeping on a heartbeat that is not a promise.
-	setState(importsDb, STATE.Building);
-	setHeartbeat(importsDb, Date.now());
-	const optionsByConfig = new Map();
-	const optionsOf = (config) => {
-		const key = config ?? "";
-		const known = optionsByConfig.get(key);
-		if (known !== undefined) return known;
-		const options = compilerOptionsOf(config, ts);
-		optionsByConfig.set(key, options);
+	// ONE GRAPH FOR EVERY RULE: the shared file is read, and built only when no rule has
+	// built it for these files yet. Its paths are root-relative, as this index's are.
+	const shared = ensureGraph({ file: path.join(o.indexDir, "..", "shared", "imports.sqlite"), root: o.root, files: entries.map((entry) => path.resolve(o.root, entry.path)), tsconfig: o.tsconfig, aliases: o.aliases });
 
-		return options;
-	};
-	const scanned = [];
-	for (const entry of entries) {
-		const abs = path.join(o.root, entry.path);
-		const source = readSource(abs);
-		if (source === null) continue;
-		const config = ts.findConfigFile(path.dirname(abs), ts.sys.fileExists) ?? o.tsconfig;
-		const edges = resolveImports(scanModule(abs, source.text).imports, { fileName: abs, options: optionsOf(config) });
-		scanned.push({
-			path: entry.path,
-			mtimeMs: source.mtimeMs,
-			size: source.size,
-			// Graph paths are the index's own: root-relative, so a file and the file it
-			// imports are the same string the manifest uses.
-			edges: edges.map((edge) => ({ ...edge, resolved: edge.external || edge.resolved === null ? null : relPosix(o.root, edge.resolved) })),
-		});
-	}
-	const { changed } = syncImports(importsDb, scanned);
-	transaction(importsDb, () => {
-		setMeta(importsDb, "files", String(scanned.length));
-		setMeta(importsDb, "builtAt", String(Date.now()));
-		setMeta(importsDb, "fingerprint", fingerprint);
-		setState(importsDb, STATE.Ready);
-		setHeartbeat(importsDb, Date.now());
-		setMeta(db, "importsFingerprint", fingerprint);
-	});
-
-	return { db: importsDb, changed, close: () => closeQuiet(handle) };
+	return { db: shared.db, changed: [], close: () => shared.close() };
 };
 
 const runPhases = async (db, o, beat) => {
@@ -293,7 +168,7 @@ const runPhases = async (db, o, beat) => {
 		setProgress(db, { stage: "normalize", done: 0, total });
 		beat(0, Math.max(1, total), "normalize");
 		// the explicit tsconfig override, before anything asks the program a question
-		setTsConfig(o.tsconfig);
+		setTsConfig(o.tsconfig, o.aliases, o.root);
 		// imports: the graph decides which files parse together, and in what order
 		const graph = ensureImports(db, o, entries);
 		const groups = componentsOf(graph.db, todo);
@@ -501,10 +376,22 @@ const runPhases = async (db, o, beat) => {
 	}
 };
 
-const build = (raw, beat) => {
+const build = async (raw, beat) => {
 	const o = resolveOptions(raw);
+	// THE COLD BUILD SAYS IT RUNS: one line on stderr while there is something
+	// to build (`progress: false` turns it off); closed when the build is over,
+	// whether it ended well or threw.
+	const progress = createProgress({ tool: TOOL, enabled: o.progress !== false });
+	const beating = (done, total, stage) => {
+		progress({ stage, done, total });
+		beat(done, total, stage);
+	};
 
-	return runPhases(open(o.dbFile).db, o, beat);
+	try {
+		return await runPhases(open(o.dbFile).db, o, beating);
+	} finally {
+		progress.end();
+	}
 };
 
 

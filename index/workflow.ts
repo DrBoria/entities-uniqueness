@@ -29,7 +29,7 @@ import type { EnsureState } from "@md-code/entities-uniqueness/constants";
 import type { EntityLike } from "@md-code/entities-uniqueness/matcher/types";
 import type { Match } from "@md-code/entities-uniqueness/decision-maker";
 import * as pkg from "@md-code/entities-uniqueness/package.json";
-import type { ScopeEntry } from "@md-code/entities-uniqueness/scope/rules";
+import type { ScopeEntry } from "@md-code/eslint-plugin/scope";
 
 import { builderAlive, builderOf } from "./builder";
 import { resolveOptions } from "./options";

@@ -14,6 +14,8 @@
 
 import { checkConfig } from "@md-code/utils/evidence/scoring";
 import type { CategoryConf, ConfidenceConf, ScoringConfig } from "@md-code/utils/evidence/scoring";
+import type { ImportAlias } from "@md-code/utils/import-graph";
+import { mergeInto, schemaFor } from "@md-code/eslint-plugin/options";
 import { CATEGORY, RULE, TOOL, VOCABULARY } from "@md-code/entities-uniqueness/constants";
 
 // ═══ 1. Scan and report tunables (not part of the verdict) ══════════════════
@@ -133,6 +135,9 @@ const OPTIONS = Object.freeze({
 	groupMinMembers: 3,
 	// The tsconfig the parser resolves aliases through; `null` = the default.
 	tsconfig: null as string | null,
+	// Import aliases the project declares outside TypeScript (Biome's): `{ name, location }`,
+	// where `name` is the bare import and `location` the folder with its barrel.
+	aliases: Object.freeze([]) as readonly ImportAlias[],
 	// Only exported entities are indexed.
 	requireExported: false,
 	indexPath: `node_modules/.cache/md-code/${TOOL}`, // the index folder, relative to the linted root
@@ -178,6 +183,7 @@ type EntityUniquenessOptions = Partial<ArtifactPaths & {
 	entitiesFolder: readonly string[];
 	groupMinMembers: number;
 	tsconfig: string | null;
+	aliases: readonly ImportAlias[];
 	requireExported: boolean;
 	overviewPath: string | false;
 	progress: boolean;
@@ -196,6 +202,7 @@ type MergedOptions = ArtifactPaths & {
 	readonly knownDuplicates: readonly (readonly string[])[];
 	readonly groupMinMembers: number;
 	readonly tsconfig: string | null;
+	readonly aliases: readonly ImportAlias[];
 	readonly requireExported: boolean;
 	readonly overviewPath: string | false;
 	readonly progress: boolean;
@@ -205,62 +212,22 @@ type MergedOptions = ArtifactPaths & {
 };
 
 // ═══ 4. The schema, derived from the default of every option ════════════════
-// The value decides the shape: `null` is "path or nothing", an array "list", and a
-// number "number"; nested objects forbid unknown keys, so a typo is a config error.
-const FIXED_SHAPES: Readonly<Record<string, Record<string, unknown>>> = Object.freeze({
-	string: { type: "string" },
-	number: { type: "number" },
-	boolean: { type: "boolean" },
-	undefined: { type: "object" },
-});
-
-const schemaOf = (value: unknown): Record<string, unknown> => {
-	if (value === null) return { type: ["string", "null"] };
-	if (Array.isArray(value)) return { type: "array", items: { type: "string" } };
-	if (typeof value !== "object") return FIXED_SHAPES[typeof value] ?? { type: typeof value };
-	const properties = Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([key, nested]) => [key, schemaOf(nested)]));
-
-	return Object.keys(properties).length === 0 ? { type: "object" } : { type: "object", properties, additionalProperties: false };
-};
-
-// `overviewPath` is `false` (no page) or the file to write; `knownDuplicates` is
-// a list of PAIRS of globs, so its items are arrays.
+// The shared module derives one closed schema from the option tree. Two keys of
+// this rule are wider than their default: `overviewPath` is `false` (no page) or
+// the file to write; `knownDuplicates` is a list of PAIRS of globs.
+// `aliases` is a list of `{ name, location }` pairs.
 const SPECIAL_SHAPES: Readonly<Record<string, Record<string, unknown>>> = Object.freeze({
 	overviewPath: { type: ["boolean", "string"] },
 	knownDuplicates: { type: "array" },
+	aliases: {
+		type: "array",
+		items: { type: "object", properties: { name: { type: "string" }, location: { type: "string" } }, required: ["name", "location"], additionalProperties: false },
+	},
 });
 
-const propertySchema = ([key, value]: [string, unknown]): [string, Record<string, unknown>] => [
-	key,
-	SPECIAL_SHAPES[key] ?? schemaOf(value),
-];
-
-const SCHEMA = Object.freeze({
-	type: "object",
-	properties: Object.fromEntries(Object.entries(OPTIONS).map(propertySchema)),
-	additionalProperties: false,
-});
+const SCHEMA = schemaFor(OPTIONS as Record<string, unknown>, { arrays: "string", shapes: SPECIAL_SHAPES });
 
 // ═══ 5. The two merges ══════════════════════════════════════════════════════
-/** A plain object: the shape a caller writes an override with. */
-const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-	const prototype: unknown = Object.getPrototypeOf(value);
-
-	return prototype === Object.prototype || prototype === null;
-};
-
-/** `override` merged over `base` at EVERY depth; a non-object replaces, `undefined` is skipped. */
-const mergeInto = (base: unknown, override: unknown): unknown => {
-	if (!isPlainRecord(base) || !isPlainRecord(override)) return override === undefined ? base : override;
-	const merged: Record<string, unknown> = { ...base };
-	for (const [key, value] of Object.entries(override)) {
-		if (value !== undefined) merged[key] = isPlainRecord(value) ? mergeInto(base[key], value) : value;
-	}
-
-	return merged;
-};
-
 /** A caller's options merged over the defaults. */
 const optionsOf = (input: EntityUniquenessOptions | null | undefined): MergedOptions =>
 	mergeInto(OPTIONS, input ?? {}) as MergedOptions;

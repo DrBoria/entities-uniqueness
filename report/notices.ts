@@ -8,35 +8,14 @@
 
 import { render } from "./errorTypes/codes";
 import { CODE } from "@md-code/entities-uniqueness/constants";
+// The sentences about the index itself are the shared shell's — the same in every rule.
+export { canonNamesNoFile, indexBuildFailed, indexBuilding, indexMisconfigured, scopeMatchesNothing } from "@md-code/eslint-plugin/constants";
 
 // ── The words the rule says ─────────────────────────────────────────────────
 // A user never reads a sentence that was typed in the rule, the workflow or the
 // worker: those call these builders, and the body of the sentence lives here,
 // next to the notices. cu and uu copy this module, so nothing here bakes in a
 // package name — the tool's own name and the index file's name are arguments.
-
-/** The wait: a build is running, and the file is not checked yet. */
-const indexBuilding = (progress?: { done?: number; total?: number } | null): string =>
-	progress && Number(progress.total) > 0
-		? `index is being built — ${progress.done} of ${progress.total}`
-		: "index is being built";
-
-/** The build died, with its own last words when it left any. */
-const indexBuildFailed = (reason?: string | null): string =>
-	`index build failed — ${reason || "unknown error"}; this file is not checked until it is built`;
-
-/** The index cannot be used at all — not a build result, a broken store. */
-const indexMisconfigured = (problem: string, tool: string): string =>
-	`${tool}: the index is not usable — ${problem}; this file is not checked until it is rebuilt`;
-
-// THE RULE IS ON AND ESLINT LISTS NOTHING: a config error, not a clean workspace.
-// An empty index would make every file read as "no duplicates" — the one answer a
-// user cannot tell from "nothing was checked".
-const scopeMatchesNothing = (root: string): string =>
-	`the rule is enabled but ESLint lists no file for the project ${root} — the ESLint config that applies there matches nothing; fix that config`;
-
-const canonNamesNoFile = (folders: readonly string[], option: string): string =>
-	`${option} names no file ESLint would lint: ${folders.join(", ")} — the ESLint config that applies to it lists nothing; fix that config or the folder`;
 
 const NOTICES = [];
 
@@ -70,14 +49,9 @@ const resetNotices = () => {
 };
 
 export {
-	canonNamesNoFile,
-	indexBuildFailed,
-	indexBuilding,
-	indexMisconfigured,
 	notice,
 	noticed,
 	peekNotices,
 	resetNotices,
-	scopeMatchesNothing,
 	takeNotices,
 };

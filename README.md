@@ -201,7 +201,7 @@ messages, and the file, line and score of a row are those of its message.
 | Path                       | What it holds                                                                      |
 | -------------------------- | ----------------------------------------------------------------------------------- |
 | `index.ts`                 | the plugin barrel: `plugin`, `rule`, `rules`                                        |
-| `rule.ts`                  | the ESLint rule: `schema`, `defaultOptions`, `messages`, `create`                   |
+| `rule.ts`                  | what this rule hands to the shared shell: the finding ids, how the options resolve, what the index answers for a file (`createRule` builds the ESLint rule: `schema`, `defaultOptions`, `messages`, `create`) |
 | `config/defaults.ts`       | `OPTIONS`, `DEFAULTS` and `SCHEMA` built from them; the evidence rubric            |
 | `config/paths.ts`          | the path and glob matchers                                                          |
 | `constants.ts`             | the vocabulary: rule id, categories, rules, kinds, codes                            |
@@ -214,7 +214,7 @@ messages, and the file, line and score of a row are those of its message.
 | `report/groups.ts`         | the groups of duplicates: connected pairs and their anchor                          |
 | `report/group-message.ts`  | the message of a group, built from the same connections the page draws              |
 | `report/write.ts`          | the page, written by the worker                                                     |
-| `scope/`                   | which files ESLint lints for this rule, and what `entitiesFolder` holds             |
+| `@md-code/eslint-plugin`  | the shared ESLint shell of every md-code rule, imported: which files ESLint lints for this rule and what `entitiesFolder` holds (`scope`), the option schema and merge, the rule shell with the one failure handler, the cold-build progress line |
 | `normalizer/`, `matcher/`, `filter/`, `links/`, `frameworks/` | the comparison engine and the framework readers       |
 
 ## Scripts

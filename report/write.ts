@@ -11,11 +11,10 @@
 // A page that cannot be rendered is ONE sentence on stderr: the lint result is
 // the rule's job, the page is a courtesy.
 
-import * as fs from "node:fs";
 import { createRequire } from "node:module";
-import * as path from "node:path";
 
-import { ensureDir } from "@md-code/utils/fs";
+import { pageWriterOf, writeOverview } from "@md-code/eslint-plugin/report";
+import { getBundle } from "./user-report/build/bundle";
 
 const lazyRequire = createRequire(__filename);
 
@@ -45,7 +44,6 @@ type ReportConfig = {
 
 type PageLayer = {
 	collectOverviewData: (input: Record<string, unknown>) => unknown;
-	writeOverview: (data: unknown, file: string) => { path: string };
 };
 
 /** The collector and the writer, required lazily: the rule never loads them. */
@@ -53,35 +51,28 @@ const loadLayer = (): PageLayer => lazyRequire("./user-report") as PageLayer;
 
 /**
  * The page, when a path is configured: collected from the in-memory result and
- * written in one rename. A failure leaves no page and no console line: the rule's
- * streams carry ESLint's output only.
+ * written in pieces by the one page writer every md-code rule uses, then moved
+ * into place. A page that cannot be written is one sentence on stderr — the
+ * lint result is still the rule's own.
  */
 const writePage = (config: ReportConfig, result: ReportResult): string | null => {
 	if (!config.overviewPath) return null;
-	try {
-		const layer = loadLayer();
-		const data = layer.collectOverviewData({
-			comp: result,
-			repoRoot: config.root,
-			config: {
-				ignoredMembers: result.ignoredMembers,
-				tuning: {},
-				weights: result.weights,
-				thresholds: result.thresholds,
-				overviewPath: config.overviewPath,
-			},
-			// There is no catalog any more, and the page must not name one.
-			catalogPath: null,
-		});
-		ensureDir(path.dirname(config.overviewPath));
-		const tmp = `${config.overviewPath}.tmp`;
-		layer.writeOverview(data, tmp);
-		fs.renameSync(tmp, config.overviewPath);
+	const layer = loadLayer();
+	const data = layer.collectOverviewData({
+		comp: result,
+		repoRoot: config.root,
+		config: {
+			ignoredMembers: result.ignoredMembers,
+			tuning: {},
+			weights: result.weights,
+			thresholds: result.thresholds,
+			overviewPath: config.overviewPath,
+		},
+		// There is no catalog any more, and the page must not name one.
+		catalogPath: null,
+	});
 
-		return config.overviewPath;
-	} catch {
-		return null;
-	}
+	return writeOverview(config.overviewPath, pageWriterOf({ bundle: getBundle(), title: `Entities uniqueness — ${String((data as { meta?: { repoName?: unknown } }).meta?.repoName ?? "")}`, payloadId: "utils-data" }), data);
 };
 
 /** What one run wrote: the page, or nothing. */

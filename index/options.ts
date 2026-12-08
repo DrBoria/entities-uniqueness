@@ -16,8 +16,10 @@ import * as path from "node:path";
 
 import { checkConfig } from "@md-code/utils/evidence/scoring";
 import type { ScoringConfig } from "@md-code/utils/evidence/scoring";
+import type { ImportAlias } from "@md-code/utils/import-graph";
 import { canonicalRoot, relPosix } from "@md-code/utils/fs";
 
+import { assertKnownKeys } from "@md-code/eslint-plugin/options";
 import { DEFAULTS, OPTIONS, optionsOf, scoringOf } from "@md-code/entities-uniqueness/config/defaults";
 import type { EntityUniquenessOptions } from "@md-code/entities-uniqueness/config/defaults";
 import { VOCABULARY } from "@md-code/entities-uniqueness/constants";
@@ -33,6 +35,7 @@ type Options = {
 	readonly canonFolders: readonly string[];
 	readonly groupMinMembers: number;
 	readonly tsconfig: string | null;
+	readonly aliases: readonly ImportAlias[];
 	readonly requireExported: boolean;
 	readonly overviewPath: string | null;
 	readonly progress: boolean;
@@ -61,6 +64,10 @@ const isStringArray = (value: unknown): value is readonly string[] =>
 const isPairArray = (value: unknown): value is readonly (readonly string[])[] =>
 	Array.isArray(value) && value.every((entry: unknown) => isStringArray(entry));
 
+/** `aliases`: a list of `{ name, location }` pairs. */
+const isAliasArray = (value: unknown): value is readonly ImportAlias[] =>
+	Array.isArray(value) && value.every((entry: unknown) => isRecord(entry) && typeof entry.name === "string" && typeof entry.location === "string");
+
 const isNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
 /** Every field `resolveOptions` writes, checked — a missing one is a broken channel. */
@@ -77,6 +84,7 @@ const isOptions = (value: unknown): value is Options => {
 		isPairArray(value.knownDuplicates) &&
 		isNumber(value.groupMinMembers) &&
 		(value.tsconfig === null || typeof value.tsconfig === "string") &&
+		isAliasArray(value.aliases) &&
 		typeof value.requireExported === "boolean" &&
 		(value.overviewPath === null || typeof value.overviewPath === "string") &&
 		typeof value.progress === "boolean" &&
@@ -114,20 +122,6 @@ const optionsFromJson = (data: unknown): Options => {
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 
-/**
- * Every key of `given` must exist in the option tree, at every depth: a typo
- * (`treshold`) is a config error here too, not only in the ESLint schema.
- */
-const assertKnownKeys = (base: unknown, given: unknown, where: string): void => {
-	if (!isRecord(base) || !isRecord(given)) return;
-	for (const key of Object.keys(given)) {
-		if (!(key in base)) {
-			throw new Error(`options: unknown key "${key}" in ${where} — expected one of: ${Object.keys(base).join(", ")}`);
-		}
-		assertKnownKeys(Reflect.get(base, key), Reflect.get(given, key), `${where}.${key}`);
-	}
-};
-
 /** One configured folder in the form every path is compared in: root-relative, POSIX. */
 const folderForm = (root: string, folder: string): string => {
 	let value = String(folder).trim().split("\\").join("/");
@@ -156,6 +150,8 @@ const buildOptions = (given: Input): Options => {
 		// Never fewer than two members: one node is not a group at all.
 		groupMinMembers: Math.max(2, Number(options.groupMinMembers ?? DEFAULTS.groupMinMembers)),
 		tsconfig: options.tsconfig ? path.resolve(root, String(options.tsconfig)) : null,
+		// Kept as written: a location is spelled against the root, and one outside it (`../core`) stays relative too.
+		aliases: Array.isArray(options.aliases) ? options.aliases.map((alias) => ({ name: String(alias.name).trim(), location: String(alias.location).trim() })) : [],
 		requireExported: options.requireExported === true,
 		overviewPath: options.overviewPath ? path.resolve(root, String(options.overviewPath)) : null,
 		progress: options.progress !== false,

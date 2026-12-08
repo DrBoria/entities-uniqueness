@@ -38,7 +38,7 @@ import type { ImportName, ResolvedEdge } from "@md-code/utils/import-graph";
 import { DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
 import { IMPORTS_VERSION, STATE_COLD, isIndexState } from "@md-code/entities-uniqueness/constants";
 import type { IndexState } from "@md-code/entities-uniqueness/constants";
-import type { ScopeEntry } from "@md-code/entities-uniqueness/scope/rules";
+import type { ScopeEntry } from "@md-code/eslint-plugin/scope";
 
 /** The connection the whole file takes first: `node:sqlite`'s handle. */
 type Db = DatabaseSync;

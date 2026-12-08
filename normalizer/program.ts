@@ -10,6 +10,9 @@
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 
+import { withAliases } from "@md-code/utils/import-graph";
+import type { ImportAlias } from "@md-code/utils/import-graph";
+
 import { Project, ts, type SourceFile } from "ts-morph";
 
 import { DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
@@ -31,6 +34,9 @@ export type ComponentPlan = {
 let project: Project | null = null;
 let projectConfig: string | null | undefined;
 let explicitConfig: string | null = null;
+let aliasList: readonly ImportAlias[] = [];
+// The root the alias locations are spelled against: the explicit config's folder, or the process directory.
+let aliasRoot = process.cwd();
 const fileCache = new Map<string, SourceFile>();
 const ambientCache = new Map<string, string[]>();
 
@@ -38,10 +44,13 @@ const ambientCache = new Map<string, string[]>();
 // describes this file; the explicit path is the fallback for a config kept elsewhere.
 const configFor = (file: string): string | null => ts.findConfigFile(path.dirname(file), ts.sys.fileExists) || explicitConfig;
 
-const setTsConfig = (configPath: string | null | undefined): void => {
+const setTsConfig = (configPath: string | null | undefined, aliases: readonly ImportAlias[] = [], root: string = aliasRoot): void => {
 	const next = configPath ? path.resolve(configPath) : null;
-	if (next === explicitConfig) return;
+	const sameAliases = JSON.stringify(aliases) === JSON.stringify(aliasList) && root === aliasRoot;
+	if (next === explicitConfig && sameAliases) return;
 	explicitConfig = next;
+	aliasList = aliases;
+	aliasRoot = root;
 	resetProject();
 };
 // FORGET THE PROGRAM: the project caches every source file, node and checker answer, and
@@ -79,9 +88,10 @@ const ambientFilesOf = (config: string): string[] => {
 const programFor = (config: string | null): Project => {
 	if (project !== null && config === projectConfig) return project;
 	projectConfig = config;
+	// No tsconfig: the aliases are the only paths the program has; with a config, the config is the answer.
 	project =
 		config === null
-			? new Project({ compilerOptions: { allowJs: true, jsx: ts.JsxEmit.Preserve } })
+			? new Project({ compilerOptions: withAliases({ allowJs: true, jsx: ts.JsxEmit.Preserve }, aliasList, aliasRoot) as ts.CompilerOptions })
 			: new Project({ tsConfigFilePath: config, skipAddingFilesFromTsConfig: true, skipFileDependencyResolution: true });
 	if (config !== null) {
 		for (const ambient of ambientFilesOf(config)) project.addSourceFileAtPathIfExists(ambient);
