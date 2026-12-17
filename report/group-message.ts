@@ -18,7 +18,7 @@
 
 import { SIGNAL_ORDER } from "@md-code/entities-uniqueness/constants";
 import { signalOf } from "@md-code/entities-uniqueness/report/errorTypes/vocabulary/labels";
-import type { LinksBySignal } from "@md-code/entities-uniqueness/links/table";
+import type { LinksBySignal } from "@md-code/entities-uniqueness/report/links/table";
 
 /** One drawn correspondence: a name on the left and its twin on the right. */
 export interface GroupMessageItem {

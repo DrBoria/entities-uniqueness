@@ -12,6 +12,7 @@
 
 import { SyntaxKind } from "ts-morph";
 import { canonicalMemberType } from "./types";
+import { sanitizeTypeText } from "@md-code/entities-uniqueness/normalizer/extract";
 
 const call = (node, method, ...args) =>
 	node && typeof node[method] === "function" ? node[method](...args) : undefined;
@@ -131,7 +132,7 @@ const viewsOf = (objectLiteral) => {
 		if (!name) continue;
 		if (kind === SyntaxKind.GetAccessor) {
 			const rt = call(member, "getReturnType");
-			out.push({ name, type: rt ? call(rt, "getText") : "object", readonly: true });
+			out.push({ name, type: rt ? sanitizeTypeText(call(rt, "getText")) : "object", readonly: true });
 		} else if (kind === SyntaxKind.PropertyAssignment) {
 			const init = call(member, "getInitializer");
 			out.push({ name, type: init ? canonicalMemberType(init) : "object", readonly: true });

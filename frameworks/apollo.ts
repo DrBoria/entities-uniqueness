@@ -67,24 +67,19 @@ const normalize = (entities, ctx) => {
 		seen.add(name);
 		const line = call(node, "getStartLineNumber") ?? 1;
 		out.push({
-			id: `${sourceFile.getFilePath()}#${name}`,
 			// The entity IS the fragment: its name is the fragment name, so a
 			// `...BaseUser` spread resolves to the BaseUser entity by name.
 			name: frag.name,
 			kind: "object",
-			sourceFile: sourceFile.getFilePath(),
+	
 			line,
 			endLine: call(node, "getEndLineNumber") ?? line,
-			exported: false,
 			properties: frag.fields.map((f) => ({ name: f, type: "object" })),
 			methods: [],
-			constructors: [],
 			extends: frag.spreads.length === 1 ? frag.spreads[0] : frag.spreads.length > 1 ? frag.spreads : null,
 			implements: [],
-			uses: [],
 			imports: [...ctx.imports],
 			framework: "apollo",
-			complexity: frag.fields.length,
 			fragmentOn: frag.on,
 		});
 	});

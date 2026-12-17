@@ -11,7 +11,7 @@
 // @keystone-6/core package, not a hardcoded word list.
 
 import { SyntaxKind } from "ts-morph";
-import { objectLiteralMembers } from "@md-code/entities-uniqueness/normalizer/index";
+import { objectLiteralMembers } from "@md-code/entities-uniqueness/normalizer/extract";
 
 // Schema builders: @keystone-6/core exports that take a schema object literal
 // (list, relation).
@@ -133,22 +133,17 @@ const normalize = (entities, ctx) => {
 		seen.add(key);
 
 		out.push({
-			id: `${sourceFile.getFilePath()}#${name}`,
 			name,
 			kind: "object",
-			sourceFile: sourceFile.getFilePath(),
+	
 			line,
 			endLine,
-			exported: false,
 			properties,
 			methods: [],
-			constructors: [],
 			extends: null,
 			implements: [],
-			uses: [],
 			imports: [...ctx.imports],
 			framework: "keystone",
-			complexity: properties.length,
 		});
 	}
 

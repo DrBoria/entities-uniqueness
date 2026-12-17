@@ -14,11 +14,26 @@
 
 import { SyntaxKind } from "ts-morph";
 
+import type { EntityLike } from "@md-code/entities-uniqueness/matcher/types";
+
 const NULLISH = new Set(["null", "undefined"]);
 
 // ts-morph 28 generic nodes may carry getKind() but lack the specific
 // accessors — every accessor call below is guarded with typeof.
 const call = (node, method, ...args) => (typeof node[method] === "function" ? node[method](...args) : undefined);
+
+// THE ONE place a type string loses a machine path. ts-morph spells a type it
+// resolved through a module as `import("/abs/path").Name`: the path names the
+// machine that ran the scan, never the type. An import type is written as the
+// module specifier AS WRITTEN IN THE SOURCE, so the path is dropped here — the
+// ONE function every type string leaves this module through — leaving the
+// imported NAME (`import.Name` → `.Name` → `Name`), which is what two checkouts
+// can actually compare. `getText()` on a type NODE (in `typeText`) and on a
+// RESOLVED type (the normalizer's `extract.ts`) are the only sources of these.
+const sanitizeTypeText = (text: unknown): string =>
+	String(text ?? "")
+		.replace(/import\(\s*"[^"]*"\s*\)\./g, "")
+		.replace(/import\(\s*"[^"]*"\s*\)/g, "import");
 
 const typeText = (node) => {
 	if (!node) return "unknown";
@@ -73,11 +88,11 @@ const typeText = (node) => {
 			// `kind: "comment"|"event"` vs `kind: "human"|"bot"` — compare as
 			// equal types and falsely agree. Identical values still compare
 			// equal, so genuine near-duplicates are untouched.
-			return lit.getText();
+			return sanitizeTypeText(lit.getText());
 		}
 		case SyntaxKind.TypeReference: {
 			const tn = call(node, "getTypeName");
-			const name = tn ? tn.getText() : "unknown";
+			const name = tn ? sanitizeTypeText(tn.getText()) : "unknown";
 			const args = (call(node, "getTypeArguments") || []).map((a) => typeText(a));
 			return args.length ? `${name}<${args.join(",")}>` : name;
 		}
@@ -144,14 +159,15 @@ const typeText = (node) => {
 		case SyntaxKind.MappedType:
 			return "Record";
 		default:
-			return node.getText().replace(/\s+/g, "");
+			return sanitizeTypeText(node.getText()).replace(/\s+/g, "");
 	}
 };
 
 // `Array<T>` is a TypeReference with typeName "Array" and one type argument —
-// normalize it to the `T[]` spelling so both spellings collide.
+// normalize it to the `T[]` spelling so both spellings collide. Every raw type
+// text passes through here, so the machine-path strip is applied once, for all.
 const canonicalize = (raw) =>
-	String(raw || "unknown")
+	sanitizeTypeText(String(raw || "unknown"))
 		.replace(/\bArray<([^>]*)>\b/g, "$1[]")
 		.replace(/\bReadonlyArray<([^>]*)>\b/g, "$1[]");
 
@@ -161,4 +177,32 @@ const canonicalType = (node) => {
 	return canonicalize(typeText(node));
 };
 
-export { canonicalType, typeText, NULLISH };
+// ── THE RECORD TYPES (eu pipeline's input shapes) ───────────────────────────
+//
+// The pure normalizer (./extract.ts) answers these. They are eu's own record
+// shapes — what filter / matcher / decision-maker / report read — and live here,
+// the normalizer's type module, not in an index.
+
+/** One entity as the normalizer leaves it: its identity and its shape. The form
+ * is WHAT the entity is, never WHERE — the machine path never enters the index,
+ * the worker's `file` column carries the root-relative path beside the row, and
+ * the report reads source lines from disk. */
+export type NormalizedEntity = EntityLike & {
+	readonly id: string;
+	readonly name: string;
+	readonly kind: string;
+	readonly sourceFile: string;
+	readonly path: string;
+	readonly line: number;
+	readonly endLine: number;
+	readonly properties: NonNullable<EntityLike["properties"]>;
+	readonly methods: NonNullable<EntityLike["methods"]>;
+};
+
+/** One file's normalized data: its path and the entities it declares. */
+export type NormalizedFileData = {
+	readonly path: string;
+	readonly entities: readonly NormalizedEntity[];
+};
+
+export { canonicalType, typeText, NULLISH, sanitizeTypeText };

@@ -6,7 +6,7 @@ import { KIND, SIDE, TIER } from "@md-code/entities-uniqueness/constants";
 //
 // The funnel compares every entity against every other one and decides each
 // pair. A flat list of pairs hides the shape of the problem: eight types that
-// all describe the same record are ONE finding ("this shape is being reinvented"),
+// all describe the same record are ONE match ("this shape is being reinvented"),
 // not eight. Entities has no canonical folder, so a group is a CONNECTED
 // COMPONENT of the pair graph: every entity reachable from another through a
 // duplicate/partial pair belongs to the same group.
@@ -16,18 +16,18 @@ import { KIND, SIDE, TIER } from "@md-code/entities-uniqueness/constants";
 
 const placeKey = (place) => `${place?.path ?? ""}#${place?.name ?? ""}`;
 
-const memberOf = (place, finding) => ({
-	findingId: finding.id,
+const memberOf = (place, row) => ({
+	rowId: row.id,
 	name: place?.name ?? "—",
 	path: place?.path ?? null,
 	line: place?.line ?? null,
-	score: finding.score,
-	tier: finding.tier,
+	score: row.score,
+	tier: row.tier,
 	side: place?.side ?? SIDE.A,
 });
 
-const buildGroups = (findings) => {
-	// Union-find over the entity places named by the pair findings.
+const buildGroups = (rows) => {
+	// Union-find over the entity places named by the pair matches.
 	const parent = new Map();
 	const find = (x) => {
 		if (!parent.has(x)) parent.set(x, x);
@@ -49,19 +49,19 @@ const buildGroups = (findings) => {
 		if (ra !== rb) parent.set(ra, rb);
 	};
 
-	// Every finding the caller passes is a pair row already (the page builds groups
+	// Every row the caller passes is a pair row already (the page builds groups
 	// OUT of pair rows), so nothing is filtered by kind here.
-	const pairs = findings;
+	const pairs = rows;
 	for (const f of pairs) union(placeKey(f.left), placeKey(f.right));
 
-	// Collect members and findings per component.
+	// Collect members and rows per component.
 	const components = new Map();
 	const placeByKey = new Map();
 	for (const f of pairs) {
 		const root = find(placeKey(f.left));
-		if (!components.has(root)) components.set(root, { members: new Map(), findingIds: [] });
+		if (!components.has(root)) components.set(root, { members: new Map(), rowIds: [] });
 		const comp = components.get(root);
-		comp.findingIds.push(f.id);
+		comp.rowIds.push(f.id);
 		for (const place of [f.left, f.right]) {
 			const key = placeKey(place);
 			placeByKey.set(key, place);
@@ -82,7 +82,7 @@ const buildGroups = (findings) => {
 			label: `${name} (${members.length} members)`,
 			canonical: null,
 			members,
-			findingIds: comp.findingIds,
+			rowIds: comp.rowIds,
 			count: members.length,
 			maxScore: scores.length ? Math.max(...scores) : null,
 			minScore: scores.length ? Math.min(...scores) : null,

@@ -5,14 +5,14 @@ import { PAGE_KIND_LIST } from "@md-code/entities-uniqueness/constants";
 // The report BY FOLDER.
 //
 // A verdict on `src/app/order/total.ts` is a fact about `src/app/order` first and
-// about a file second: the team that owns the folder fixes it. So the findings
-// are rolled up into the directory tree they live in — every folder carries the
-// count of each kind of finding BELOW it, including its children, so a collapsed
+// about a file second: the team that owns the folder fixes it. So the rows are
+// rolled up into the directory tree they live in — every folder carries the
+// count of each kind of row BELOW it, including its children, so a collapsed
 // `src/app` row already says how much work is inside.
 //
-// Only the LOCAL side of a finding counts here (the canonical util is the
-// answer, not the problem) — and a finding that sits in a utils folder counts
-// for that folder like any other.
+// Only the LOCAL side of a row counts here (the canonical side is the answer,
+// not the problem) — and a row that sits in a utils folder counts for that
+// folder like any other.
 
 const emptyCounts = () => Object.fromEntries([...PAGE_KIND_LIST.map((k) => [k, 0]), ["total", 0]]);
 
@@ -30,7 +30,7 @@ const makeNode = (dirPath) => ({
 	counts: emptyCounts(),
 	childDirs: new Map(),
 	children: [],
-	findings: [],
+	rows: [],
 });
 
 const ensureNode = (tree, dirPath) => {
@@ -66,18 +66,18 @@ const finalize = (node) => ({
 	name: node.name,
 	depth: node.depth,
 	counts: node.counts,
-	findings: node.findings,
+	rows: node.rows,
 	children: [...node.childDirs.values()].sort((a, b) => a.path.localeCompare(b.path)).map(finalize),
 });
 
-const buildFolders = (findings) => {
+const buildFolders = (rows) => {
 	const tree = makeNode(".");
 
-	for (const finding of findings) {
-		const dirPath = dirOf(finding.left?.path);
+	for (const row of rows) {
+		const dirPath = dirOf(row.left?.path);
 		const node = ensureNode(tree, dirPath);
-		node.findings.push(finding.id);
-		bump(tree, dirPath, finding.kind);
+		node.rows.push(row.id);
+		bump(tree, dirPath, row.kind);
 	}
 
 	// A folder with nothing under it is noise in a report about duplicates.

@@ -55,8 +55,8 @@ const signalOf = (key) => SIGNALS.find((s) => s.key === key) ?? SIGNALS[0];
 
 const signalColor = (key) => signalOf(key).color;
 
-// What each KIND of finding IS. KIND and SEVERITY are two axes: the KIND chip
-// names what the finding is; a small SEVERITY badge sits beside it (see
+// What each KIND of match IS. KIND and SEVERITY are two axes: the KIND chip
+// names what the match is; a small SEVERITY badge sits beside it (see
 // SEVERITY_BADGE). `duplicate` is the geometry of every pair verdict, so it
 // carries no KIND chip — the severity badge already names its tier.
 const KINDS = {
@@ -68,7 +68,7 @@ const KINDS = {
 	unreadable: { label: "Not read", color: "#6b7788", action: "nothing — the file was skipped" },
 };
 
-// The finding kinds that still get a KIND chip, in the domain's order. Used by
+// The match kinds that still get a KIND chip, in the domain's order. Used by
 // the kind filter and any place that enumerates chips; `duplicate`
 // is intentionally absent (it is only ever the severity badge).
 const KIND_CHIPS = Object.freeze(KIND_LIST.filter((k) => k !== KIND.Duplicate));

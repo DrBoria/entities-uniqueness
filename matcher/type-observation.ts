@@ -14,7 +14,7 @@ import { normalizeTypeString } from "@md-code/utils/similarity/type-similarity";
 
 import { CATEGORY, EVIDENCE_STATE, RULE } from "@md-code/entities-uniqueness/constants";
 import { observed } from "@md-code/entities-uniqueness/matcher/types";
-import { GENERIC_TYPES } from "@md-code/entities-uniqueness/normalizer/index";
+import { GENERIC_TYPES } from "@md-code/entities-uniqueness/normalizer/extract";
 
 /** Two names' canonical types agree (`string?` ≡ `string | undefined`). */
 const typesAgree = (a: unknown, b: unknown): boolean => normalizeTypeString(a) === normalizeTypeString(b);

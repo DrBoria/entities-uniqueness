@@ -11,8 +11,13 @@ import type { EvidenceState, Observation } from "@md-code/utils/evidence/scoring
 
 import { EVIDENCE_STATE } from "@md-code/entities-uniqueness/constants";
 
-/** The declaration a type node names: its file and the declaration's start offset. */
-export type TypeIdentity = { readonly file: string; readonly pos: number };
+/**
+ * The declaration a type node names, as an OPAQUE token: a hash of the declaring
+ * file and the declaration's start offset. The pair still names exactly one
+ * declaration (so `import`-aliased and re-exported references collapse), but no
+ * machine path it was produced under ever enters the stored form.
+ */
+export type TypeIdentity = { readonly id: string };
 
 /** One declared property of an entity. */
 export interface PropertyLike {
@@ -65,10 +70,8 @@ export interface EntityLike {
 	readonly generated?: boolean;
 	readonly modelName?: string | null;
 	readonly framework?: string | null;
-	readonly resolvedDeclaration?: { readonly file: string; readonly pos: number } | null;
-	readonly uses?: readonly string[];
+	readonly resolvedDeclaration?: TypeIdentity | null;
 	readonly imports?: readonly string[];
-	readonly exported?: boolean;
 	readonly [key: string]: unknown;
 }
 

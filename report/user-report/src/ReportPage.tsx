@@ -37,7 +37,7 @@ export const ReportPage = ({ tab, params, data }: ReportPageProps) => {
 	const lead = (
 		<>
 			<span>
-				<Tone $status="dim">{stats.findings}</Tone> finding(s) · {stats.pairs} pair(s) · {stats.groups}{" "}
+				<Tone $status="dim">{stats.findings}</Tone> match(es) · {stats.pairs} pair(s) · {stats.groups}{" "}
 					group(s)
 			</span>
 			<Meta>In the diff gutter, per group:</Meta>

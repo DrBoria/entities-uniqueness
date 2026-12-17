@@ -12,14 +12,14 @@ import { PAGE_KIND, TIER } from "@md-code/entities-uniqueness/constants";
 // member opens the strongest pair that still connects it to the group, and the
 // tab says it is not a direct pair.
 
-/** The two sides a page finding names: an entity id is `path#name`. */
+/** The two sides a page row names: an entity id is `path#name`. */
 export interface PlanPlace {
 	readonly path?: string | null;
 	readonly name?: string | null;
 }
 
-/** The page finding fields a group plan reads. */
-export interface PlanFinding {
+/** The page row fields a group plan reads. */
+export interface PlanRow {
 	readonly id: string;
 	readonly kind?: string;
 	readonly tier?: string;
@@ -53,7 +53,7 @@ export interface GroupPlan {
 }
 
 interface GroupEdge {
-	readonly finding: PlanFinding;
+	readonly row: PlanRow;
 	readonly a: string;
 	readonly b: string;
 }
@@ -61,19 +61,19 @@ interface GroupEdge {
 const placeId = (place?: PlanPlace | null): string => (place ? `${place.path ?? ""}#${place.name ?? ""}` : "");
 
 /** Every duplicate pair whose TWO sides are members of this group. */
-const edgesOf = (input: PlanGroupInput, findings: readonly PlanFinding[]): readonly GroupEdge[] => {
+const edgesOf = (input: PlanGroupInput, rows: readonly PlanRow[]): readonly GroupEdge[] => {
 	const members = new Set(input.members);
 
-	return findings
-		.filter((finding) => finding.kind === PAGE_KIND.Duplicate)
-		.map((finding) => ({ finding, a: placeId(finding.left), b: placeId(finding.right) }))
+	return rows
+		.filter((row) => row.kind === PAGE_KIND.Duplicate)
+		.map((row) => ({ row, a: placeId(row.left), b: placeId(row.right) }))
 		.filter((edge) => edge.a !== edge.b && members.has(edge.a) && members.has(edge.b));
 };
 
 /** The strongest edge of a list — a member joined through another one opens this. */
 const strongestOf = (edges: readonly GroupEdge[]): GroupEdge | undefined =>
 	edges.reduce<GroupEdge | undefined>(
-		(best, edge) => (best === undefined || (edge.finding.score ?? 0) > (best.finding.score ?? 0) ? edge : best),
+		(best, edge) => (best === undefined || (edge.row.score ?? 0) > (best.row.score ?? 0) ? edge : best),
 		undefined,
 	);
 
@@ -90,9 +90,9 @@ const tabsOf = (anchor: string, input: PlanGroupInput, edges: readonly GroupEdge
 		const direct = incident.find((edge) => edge.a === anchor || edge.b === anchor);
 		const edge = direct ?? strongestOf(incident);
 		if (edge === undefined) continue;
-		const raw = edge.finding.score;
+		const raw = edge.row.score;
 		const score = typeof raw === "number" && Number.isFinite(raw) ? raw : null;
-		tabs.push({ member, pairId: edge.finding.id, score, direct: direct !== undefined });
+		tabs.push({ member, pairId: edge.row.id, score, direct: direct !== undefined });
 	}
 
 	return tabs;
@@ -103,10 +103,10 @@ const tabsOf = (anchor: string, input: PlanGroupInput, edges: readonly GroupEdge
  * every intra-group pair as folded. `null` when no pair joins the group to its
  * anchor, so the caller keeps the old row instead of inventing one.
  */
-const planGroup = (input: PlanGroupInput, findings: readonly PlanFinding[]): GroupPlan | null => {
+const planGroup = (input: PlanGroupInput, rows: readonly PlanRow[]): GroupPlan | null => {
 	const anchor = input.canonical ?? input.members[0];
 	if (anchor === undefined) return null;
-	const edges = edgesOf(input, findings);
+	const edges = edgesOf(input, rows);
 	const tabs = tabsOf(anchor, input, edges);
 	if (tabs.length === 0) return null;
 
@@ -119,10 +119,10 @@ const planGroup = (input: PlanGroupInput, findings: readonly PlanFinding[]): Gro
 	return {
 		anchor,
 		tabs,
-		foldedIds: edges.map((edge) => edge.finding.id),
+		foldedIds: edges.map((edge) => edge.row.id),
 		chosen,
 		score: scores.length > 0 ? Math.min(...scores) : null,
-		hasError: edges.some((edge) => edge.finding.tier === TIER.Error),
+		hasError: edges.some((edge) => edge.row.tier === TIER.Error),
 	};
 };
 

@@ -19,12 +19,7 @@ const detect = (text) =>
 	/from\s*["']class-validator["']/.test(text) ||
 	[...VALIDATOR_DECORATORS].some((d) => new RegExp(`@${d}\\b`).test(text));
 
-const normalize = (entities) =>
-	entities.map((e) => {
-		if (e.kind !== "class") return e;
-		const usesCv = e.uses.some((u) => VALIDATOR_DECORATORS.has(u));
-		return usesCv ? { ...e, framework: e.framework || "class-validator" } : e;
-	});
+const normalize = (entities) => entities;
 
 export const id = "class-validator";
 export { detect, normalize, VALIDATOR_DECORATORS };

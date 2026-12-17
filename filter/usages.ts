@@ -7,7 +7,7 @@
 import type { EntityLike } from "@md-code/entities-uniqueness/matcher/types";
 
 const mentions = (entity: EntityLike, other: string): boolean =>
-	Boolean(entity.uses?.includes(other) || entity.imports?.includes(other));
+Boolean(entity.imports?.includes(other));
 
 const test = (match: { readonly a: EntityLike; readonly b: EntityLike }): string | null => {
 	const a = match.a;

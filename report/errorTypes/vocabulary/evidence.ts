@@ -3,7 +3,7 @@
 // The READER's names for the matchers' evidence keys.
 //
 // The matchers emit numbers under machine-ish keys (`jaccard`, `typeAgreement`)
-// because they are diagnostics, not prose. A person reading a finding needs the
+// because they are diagnostics, not prose. A person reading a match needs the
 // QUESTION the number answers, so the translation lives here with the rest of
 // the wording — not in the decision engine, which only decides.
 //

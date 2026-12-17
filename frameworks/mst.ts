@@ -221,23 +221,18 @@ const normalize = (entities, ctx) => {
 		if (seen.has(key)) return;
 		seen.add(key);
 		out.push({
-			id: `${sourceFile.getFilePath()}#${name}`,
 			name,
 			kind: "object",
-			sourceFile: sourceFile.getFilePath(),
+	
 			line,
 			endLine,
-			exported: false,
 			properties,
 			methods,
-			constructors: [],
 			// Composition IS MST's heritage: the base models it composes.
 			extends: bases.length === 1 ? bases[0] : bases.length > 1 ? bases : null,
 			implements: [],
-			uses: [],
 			imports: [...ctx.imports],
 			framework: "mst",
-			complexity: properties.length + methods.length,
 			modelName,
 			storeModel: true,
 		});

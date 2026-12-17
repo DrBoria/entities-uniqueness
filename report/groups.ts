@@ -13,20 +13,20 @@
 //
 // A GROUP NEEDS A CANONICAL, OR A REPAIR. The canonical is the member the others
 // point at: the one with the most partners INSIDE the group (a hub). `eu_pairs`
-// stores (a, b) with no direction — a finding says the same thing in both files,
+// stores (a, b) with no direction — a match says the same thing in both files,
 // each side "is a duplicate of" the other — so the graph is the only place a
 // direction can come from. A group with no strict hub (a mutual pair, a clique, an
 // even ring) is not "the copies of one entity": it is several entities that
 // coincide, and the answer to it is to extract their common shape into a new one.
 //
 // THE FLOOR IS THE WARN CUT. A group is built from the pairs the build itself kept
-// as findings, and 0.35 of confidence is the lowest of those; a pair below it is
+// as matches, and 0.35 of confidence is the lowest of those; a pair below it is
 // noise, and a chain of noise pairs would otherwise glue unrelated entities into
 // one mega group through sheer length.
 
 import { groupsOf } from "@md-code/utils/algos";
 
-import { DEFAULTS } from "@md-code/entities-uniqueness/config/defaults";
+import { DEFAULT_THRESHOLDS, GROUP_MIN_MEMBERS } from "@md-code/entities-uniqueness/config/defaults";
 import type { GroupSuggestion } from "@md-code/entities-uniqueness/constants";
 
 /** One pair, as much of it as grouping reads: both ends and the verdict's weight. */
@@ -72,8 +72,8 @@ const suggestionOf = (members: readonly string[], canonical: string | null): Gro
  */
 const groupOfDuplicates = (
 	pairs: readonly GroupPair[],
-	floor: number = DEFAULTS.thresholds.warn,
-	minMembers: number = DEFAULTS.groupMinMembers,
+	floor: number = DEFAULT_THRESHOLDS.warn,
+	minMembers: number = GROUP_MIN_MEMBERS,
 ): GroupOfDuplicates[] => {
 	const kept = (pairs || []).filter((pair) => (pair.confidence || 0) >= floor);
 	const edges = kept.map((pair) => ({ a: pair.a, b: pair.b, score: pair.confidence }));

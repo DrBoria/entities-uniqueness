@@ -16,11 +16,7 @@ const detect = (text) =>
 	/from\s*["']@reduxjs\/toolkit["']/.test(text) ||
 	[...RTK_BUILDERS].some((name) => new RegExp(`\\b${name}\\s*\\(`).test(text));
 
-const normalize = (entities) =>
-	entities.map((e) => {
-		const usesRtk = e.uses.some((u) => RTK_BUILDERS.has(u));
-		return usesRtk ? { ...e, framework: e.framework || "redux" } : e;
-	});
+const normalize = (entities) => entities;
 
 export const id = "redux";
 export { detect, normalize, RTK_BUILDERS };

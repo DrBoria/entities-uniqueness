@@ -2,7 +2,7 @@
 
 // The METHODS CLI text: the score, then WHAT is shared — every shared method
 // with its signature (params → return), comma-separated, then the one-sided
-// names. The same facts the Methods tab paints.
+// names. The same details the Methods tab paints.
 
 const pct = (n) => `${Math.round(n * 100)}%`;
 

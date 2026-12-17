@@ -17,10 +17,10 @@
 
 export type EntityLike = {
 	name?: string;
-	properties?: { name?: string }[];
-	methods?: { name?: string }[];
-	extends?: string | string[];
-	implements?: string | string[];
+	properties?: readonly { name?: string }[];
+	methods?: readonly { name?: string }[];
+	extends?: unknown;
+	implements?: unknown;
 	valueTree?: unknown;
 };
 
@@ -34,9 +34,9 @@ const ignoredOf = (opts: Opts = {}): Set<string> =>
 /** Whether a member name is ignored (and therefore compared by nobody). */
 const isIgnored = (name: string | null | undefined, ignored: Set<string>): boolean => !!name && ignored.has(name);
 
-/** The list form of an `extends` / `implements` field (single string or array). */
-const listOf = (value: string | string[] | undefined): string[] =>
-	value == null ? [] : Array.isArray(value) ? value : [value];
+/** The list form of an `extends` / `implements` field (single string or list). */
+const listOf = (value: unknown): readonly string[] =>
+	Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : typeof value === "string" ? [value] : [];
 
 /** The effective member NAMES per group for one pair — the material the report
  *  may show as a correspondence. Each list is the union across both sides with

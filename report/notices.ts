@@ -1,15 +1,15 @@
 "use strict";
 
-// Everything the run could NOT read, parse or write. A notice is not a finding
-// — a finding is a demand on the code, a notice is a caveat about the analysis
-// that produced the findings ("this file was skipped, so the answer is
+// Everything the run could NOT read, parse or write. A notice is not a match
+// — a match is a demand on the code, a notice is a caveat about the analysis
+// that produced the matches ("this file was skipped, so the answer is
 // partial"). It is collected here and printed by the report, exactly once, at
 // the end of the run.
 
 import { render } from "./errorTypes/codes";
 import { CODE } from "@md-code/entities-uniqueness/constants";
 // The sentences about the index itself are the shared shell's — the same in every rule.
-export { canonNamesNoFile, indexBuildFailed, indexBuilding, indexMisconfigured, scopeMatchesNothing } from "@md-code/eslint-plugin/constants";
+export { indexBuildFailed, indexBuilding, indexMisconfigured } from "@md-code/eslint-plugin/report/cli";
 
 // ── The words the rule says ─────────────────────────────────────────────────
 // A user never reads a sentence that was typed in the rule, the workflow or the

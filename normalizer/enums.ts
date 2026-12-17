@@ -17,18 +17,15 @@ const memberOf = (member) => {
 	return { name, value: value ?? null };
 };
 
-const extractEnum = (node, { name, exported, sourceFile }) => {
+const extractEnum = (node, { name }) => {
 	const members = (call(node, "getMembers") || []).map(memberOf);
 	const line = call(node, "getStartLineNumber") ?? 1;
 
 	return {
-		id: `${sourceFile.getFilePath()}#${name}`,
 		name,
 		kind: "enum",
-		sourceFile: sourceFile.getFilePath(),
 		line,
 		endLine: call(node, "getEndLineNumber") ?? line,
-		exported,
 		// The matcher compares `name` + canonical `type`; a member's "type" is the
 		// value it stands for, so `A = 1` and `A = 2` are different shapes.
 		properties: members.map((m) => ({ name: m.name, type: m.value == null ? "(implicit)" : m.value })),
@@ -36,13 +33,10 @@ const extractEnum = (node, { name, exported, sourceFile }) => {
 		// `type X = "pending"` are the same closed set, and only values say so.
 		values: members.map((m) => token(m.value ?? m.name)),
 		methods: [],
-		constructors: [],
 		extends: null,
 		implements: [],
-		uses: [],
 		imports: [],
 		framework: null,
-		complexity: members.length,
 	};
 };
 

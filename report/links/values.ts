@@ -7,7 +7,7 @@
 // per-side path, so a renamed right side anchors on its own rows.
 
 import { wordOf } from "./word";
-import { findKeyColon } from "./fact-links";
+import { findKeyColon } from "./ribbon-links";
 import { percent, shareLabel } from "@md-code/utils/format";
 import { ratio } from "@md-code/utils/math";
 import { stringSimilarity } from "@md-code/utils/similarity/type-similarity";

@@ -1,53 +1,44 @@
 "use strict";
 
-// Reading the two sides of a diff.
-//
-// A span is `{ startLine, endLine, lines: [{ no, text }], missing }` — the real
-// lines of the file at the numbers the parser reported, so the viewer shows the
-// code AS THE FILE HAS IT (a diff of pretty-printed snippets would lie about
-// line numbers and indent).
-//
-// Files are read once per run and kept: a canonical util may be the right-hand
-// side of twenty pairs, and reading it twenty times is twenty chances to
-// disagree with itself.
+// THE SOURCE READER THE PAGE USES: declaration lines come from disk, not from
+// the stored form. The normalizer answers WHAT an entity is; WHERE it is stays
+// in the source the worker indexed — one truth, one reading.
 
 import * as fs from "node:fs";
+import * as path from "node:path";
 
-import { notice } from "@md-code/entities-uniqueness/report/notices";
-import { PHRASES, fill } from "@md-code/entities-uniqueness/report/errorTypes/vocabulary/phrases";
+/** The line range one entity occupies: the report anchors and slices from it. */
+export interface SpanLines {
+	readonly startLine: number;
+	readonly endLine: number;
+	readonly lines: readonly string[];
+}
 
-const cache = new Map();
+/** Where `sourceFile` lives under `root`. */
+const resolveUnder = (root: string, sourceFile: string): string | null => {
+	if (!sourceFile) return null;
+	const abs = path.isAbsolute(sourceFile) ? sourceFile : path.resolve(root, sourceFile);
+	const relative = path.relative(root, abs);
 
-const readLines = (absPath) => {
-	if (cache.has(absPath)) return cache.get(absPath);
-	let lines = null;
+	return relative === "" || (relative !== ".." && !relative.startsWith("..")) ? abs : null;
+};
+
+/** The lines one entity's declaration occupies, read from disk — `null` when the
+ * file is gone or the range does not fit it. */
+const spanLinesOf = (root: string, sourceFile: string, line: number, endLine: number): SpanLines | null => {
+	const abs = resolveUnder(root, sourceFile);
+	if (abs === null) return null;
+	let text: string;
 	try {
-		lines = fs.readFileSync(absPath, "utf8").split(/\r?\n/);
-	} catch (err) {
-		notice(fill(PHRASES.notRead, { path: absPath, reason: err && err.message ? err.message : String(err) }));
+		text = fs.readFileSync(abs, "utf8");
+	} catch {
+		return null;
 	}
-	cache.set(absPath, lines);
+	const all = text.split(/\r?\n/);
+	const startLine = Math.max(1, Math.min(all.length, line || 1));
+	const lastLine = Math.max(startLine, Math.min(all.length, endLine || startLine));
 
-	return lines;
+	return { startLine, endLine: lastLine, lines: all.slice(startLine - 1, lastLine) };
 };
 
-const spanOf = (absPath, startLine, endLine) => {
-	const all = readLines(absPath);
-	if (!all) return { startLine: startLine ?? 1, endLine: endLine ?? startLine ?? 1, lines: [], missing: true };
-
-	const from = Math.max(1, Number(startLine ?? 1));
-	const to = Math.min(all.length, Number(endLine ?? from));
-	const lines = [];
-	for (let no = from; no <= to; no += 1) lines.push({ no, text: all[no - 1] ?? "" });
-
-	return { startLine: from, endLine: to, lines, missing: false };
-};
-
-// The place a finding points at, resolved to real source.
-const spanOfPlace = (place) => {
-	if (!place || !place.path) return null;
-
-	return spanOf(place.path, place.line, place.endLine ?? place.line);
-};
-
-export { readLines, spanOf, spanOfPlace };
+export { resolveUnder, spanLinesOf };

@@ -30,7 +30,7 @@
 // call result, function, external source), the leaf is `unresolved` and the
 // values matcher throws it away instead of matching it by name.
 //
-// The tree is data, not code: it is safe to serialize into the stored facts.
+// The tree is data, not code: it is safe to serialize into the index.
 
 import { SyntaxKind } from "ts-morph";
 
@@ -38,14 +38,21 @@ const call = (node, method, ...args) =>
 	node && typeof node[method] === "function" ? node[method](...args) : undefined;
 const nodeKind = (node) => (node && typeof node.getKind === "function" ? node.getKind() : null);
 
-// A depth cap keeps a pathological literal from producing an unbounded tree.
-const MAX_DEPTH = 12;
-// How many reference hops (`A → B → C`) a single leaf may follow. A deeper
-// chain is treated as unresolvable, not chased forever.
-const MAX_REF_DEPTH = 8;
-// A whole-tree budget: a pathological initializer stops at this many nodes,
-// and everything beyond it is `unresolved` rather than an ever-growing tree.
-const MAX_NODES = 200;
+// The limits that bound one value tree. The product's `config/defaults.ts`
+// owns the numbers (its own option keys); the closure in `rules/index.ts`
+// builds them and `normalize` receives them from there — never a literal here.
+//
+// `maxDepth` keeps a pathological literal from producing an unbounded tree:
+// everything past it is `unresolved` rather than an ever-growing tree.
+// `maxRefDepth` is how many reference hops (`A → B → C`) a single leaf may
+// follow; a deeper chain is treated as unresolvable, not chased forever.
+// `maxNodes` is the whole-tree budget: beyond it every leaf is `unresolved`
+// rather than the tree growing without end.
+export type ValueTreeLimits = {
+	readonly maxDepth: number;
+	readonly maxRefDepth: number;
+	readonly maxNodes: number;
+};
 
 const textOf = (node) =>
 	String(call(node, "getText") ?? "")
@@ -150,26 +157,26 @@ const declaredInitializer = (identifier) => {
 // when it cannot be resolved. `state.seen` is the current reference chain (cycle
 // guard); the entry is removed on the way out so sibling references of the same
 // symbol resolve independently.
-const resolveIdentifier = (identifier, state, depth, refDepth) => {
-	if (refDepth >= MAX_REF_DEPTH || state.count >= MAX_NODES) return null;
+const resolveIdentifier = (identifier, state, depth, refDepth, limits) => {
+	if (refDepth >= limits.maxRefDepth || state.count >= limits.maxNodes) return null;
 	const declared = declaredInitializer(identifier);
 	if (!declared || state.seen.has(declared.key)) return null;
 	const initializer = unwrap(declared.init);
 	if (!initializer || !STATIC_INITIALIZER_KINDS.has(nodeKind(initializer)) || isFunctionNode(initializer)) return null;
 	state.seen.add(declared.key);
 	try {
-		return buildTree(declared.init, depth + 1, state, refDepth + 1);
+		return buildTree(declared.init, depth + 1, state, refDepth + 1, limits);
 	} finally {
 		state.seen.delete(declared.key);
 	}
 };
 
-const buildTree = (node, depth = 0, state = null, refDepth = 0) => {
+const buildTree = (node, depth = 0, state = null, refDepth = 0, limits: ValueTreeLimits) => {
 	const ctx = state ?? { seen: new Set(), count: 0 };
-	if (ctx.count >= MAX_NODES) return unresolved(node);
+	if (ctx.count >= limits.maxNodes) return unresolved(node);
 	ctx.count += 1;
 	const n = unwrap(node);
-	if (!n || depth > MAX_DEPTH) return unresolved(node);
+	if (!n || depth > limits.maxDepth) return unresolved(node);
 
 	const prim = primitiveOf(n);
 	if (prim) return prim;
@@ -178,7 +185,7 @@ const buildTree = (node, depth = 0, state = null, refDepth = 0) => {
 	if (isFunctionNode(n)) return { kind: "function" };
 
 	if (k === SyntaxKind.ArrayLiteralExpression) {
-		const items = (call(n, "getElements") || []).map((el) => buildTree(el, depth + 1, ctx, refDepth));
+		const items = (call(n, "getElements") || []).map((el) => buildTree(el, depth + 1, ctx, refDepth, limits));
 
 		return { kind: "array", items };
 	}
@@ -196,7 +203,7 @@ const buildTree = (node, depth = 0, state = null, refDepth = 0) => {
 				// `{ x }` stands for the value of `x`. Resolve it when possible; a
 				// parameter / function / external name carries no readable value.
 				const nameNode = call(member, "getNameNode") ?? member;
-				entries[name] = resolveIdentifier(nameNode, ctx, depth, refDepth) ?? unresolved(member, `ref:${name}`);
+				entries[name] = resolveIdentifier(nameNode, ctx, depth, refDepth, limits) ?? unresolved(member, `ref:${name}`);
 				continue;
 			}
 			if (call(member, "isSpreadAssignment")) {
@@ -205,7 +212,7 @@ const buildTree = (node, depth = 0, state = null, refDepth = 0) => {
 				continue;
 			}
 			const initializer = call(member, "getInitializer");
-			entries[name] = initializer ? buildTree(initializer, depth + 1, ctx, refDepth) : unresolved(member, "undefined");
+			entries[name] = initializer ? buildTree(initializer, depth + 1, ctx, refDepth, limits) : unresolved(member, "undefined");
 		}
 
 		return { kind: "object", entries };
@@ -213,7 +220,7 @@ const buildTree = (node, depth = 0, state = null, refDepth = 0) => {
 
 	// A bare identifier reference: follow it to its declaration's initializer.
 	if (k === SyntaxKind.Identifier) {
-		const resolved = resolveIdentifier(n, ctx, depth, refDepth);
+		const resolved = resolveIdentifier(n, ctx, depth, refDepth, limits);
 
 		return resolved ?? unresolved(n, `ref:${textOf(n)}`);
 	}

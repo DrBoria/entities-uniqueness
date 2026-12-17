@@ -21,32 +21,32 @@
 
 import { wordOf } from "./word";
 import { valuesLinks } from "./values";
-import { factLinks, findKeyColon } from "./fact-links";
+import { findKeyColon, ribbonLinks } from "./ribbon-links";
 import { percent, shareLabel } from "@md-code/utils/format";
 import { ratio } from "@md-code/utils/math";
 import { stringSimilarity, typeSimilarity } from "@md-code/utils/similarity/type-similarity";
-import type { FactSpec, SourceSpan } from "./types";
+import type { RibbonSpec, SourceSpan } from "./types";
 
 /** A 0..1 share the way every surface prints it. */
 const asPercent = (share: number): string => percent(share, { cap: 99.9, decimalsFrom: 99 });
 
 // THE COLOR MODEL: a correspondence is a DUPLICATE — red, at the DEGREE the two
-// written facts actually overlap. 100% prints the bare word; a partial fact
+// written details actually overlap. 100% prints the bare word; a partial detail
 // prints its percent. The caption is generic TEXT — the law lives in
-// `shareLabel`, not in a table of fact kinds.
+// `shareLabel`, not in a table of detail kinds.
 
-// The facts a PROPERTY row pairs on. The name is one fact (identical by
+// The details a PROPERTY row pairs on. The name is one detail (identical by
 // construction once a row is shared), the type another (`same` = the decision's
-// semantic type agreement). Two facts = two ribbons on two ranges; a shared name
+// semantic type agreement). Two details = two ribbons on two ranges; a shared name
 // with a differing type paints 100% on the name and 50% on the TYPE text.
-const propertyFacts = (member): FactSpec[] => {
+const propertyRibbons = (member): RibbonSpec[] => {
 	// A NAME is a fact like any other: its degree is the similarity of the two
 	// written names (an identical name naturally scores 1, a rename scores its
 	// overlap) — never a hardcoded 1 for the kind.
 	const nameDegree = member.shared
 		? stringSimilarity(member.left?.name ?? member.name, member.right?.name ?? member.name)
 		: 1;
-	const facts: FactSpec[] = [
+	const ribbons: RibbonSpec[] = [
 		{
 			fact: "property-name",
 			anchor: "name",
@@ -55,11 +55,11 @@ const propertyFacts = (member): FactSpec[] => {
 			shared: member.shared,
 		},
 	];
-	// The type is only a compared fact when BOTH sides declare the member; a
+	// The type is only a compared detail when BOTH sides declare the member; a
 	// one-sided property is already a unique stub on its name. Its degree is the
 	// graduated similarity of the two written types, not a fixed 0.5.
 	if (member.shared)
-		facts.push({
+		ribbons.push({
 			fact: "property-type",
 			anchor: "type",
 			label: wordOf("property types", 1),
@@ -67,7 +67,7 @@ const propertyFacts = (member): FactSpec[] => {
 			shared: true,
 		});
 
-	return facts;
+	return ribbons;
 };
 
 // One link per PROPERTY FACT, each anchored on the exact range the decision
@@ -80,7 +80,7 @@ const propertyLinks = (model, spans: { left?: SourceSpan | null; right?: SourceS
 		const rightName = member.right?.name ?? member.name;
 		if (!leftName || !rightName) continue;
 		links.push(
-			...factLinks({ name: member.name, left: member.left, right: member.right }, propertyFacts(member), spans),
+			...ribbonLinks({ name: member.name, left: member.left, right: member.right }, propertyRibbons(member), spans),
 		);
 	}
 
@@ -255,7 +255,7 @@ const signatureLinks = (model, spans: { left?: SourceSpan | null; right?: Source
 		const left = row.left ? { ...row.left, span: spans.left } : null;
 		const right = row.right ? { ...row.right, span: spans.right } : null;
 		const paramWord = wordOf("parameter types", 1);
-		for (const fact of row.paramFacts ?? []) {
+		for (const fact of row.paramRibbons ?? []) {
 			if (!fact.leftPresent && !fact.rightPresent) continue;
 			const leftEnd = fact.leftPresent ? paramEnd(left, fact) : null;
 			const rightEnd = fact.rightPresent ? paramEnd(right, fact) : null;
@@ -306,7 +306,7 @@ const signatureLinks = (model, spans: { left?: SourceSpan | null; right?: Source
 	return links;
 };
 
-const inheritanceLinks = (model, leftEntity, rightEntity) => {
+const inheritanceLinks = (model, leftEntity, _rightEntity) => {
 	if (!model || !model.hasEvidence) return [];
 	const links = [];
 	// The alias fact: the alias name on one side, the target name on the other.

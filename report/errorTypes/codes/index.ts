@@ -8,17 +8,17 @@
 // and every surface renders it through `render()` here:
 //
 //   * the decision carries `render("confidence", …)`,
-//   * the terminal report prints `render(finding.code, finding.params)`,
+//   * the console report prints `render(row.code, row.params)`,
 //   * the page shows the same string, and colours it by the code's `kind`.
 //
-// A new kind of finding is one entry here — not a sentence in five files.
+// A new kind of match is one entry here — not a sentence in five files.
 
 import { PHRASES, fill } from "@md-code/entities-uniqueness/report/errorTypes/vocabulary/phrases";
 import { MESSAGES } from "@md-code/entities-uniqueness/report/errorTypes/vocabulary/messages";
 import { kindOf } from "@md-code/entities-uniqueness/report/errorTypes/vocabulary/labels";
 import { CODE, KIND } from "@md-code/entities-uniqueness/constants";
 
-// `kind` is the finding class the code belongs to (it decides the colour and the
+// `kind` is the match class the code belongs to (it decides the colour and the
 // grouping in both reports). `sentence` turns parameters into the one wording.
 const CODES = {
 	// ── Verdicts ────────────────────────────────────────────────────────────
@@ -26,7 +26,7 @@ const CODES = {
 	// `partial` is the one code a non-duplicate carries: one side's shape is
 	// contained in the other's. `extract` survives only as the code old catalogs
 	// were written with, and it renders the same partial sentence — below the warn
-	// cut a pair is not a finding at all.
+	// cut a pair is not a match at all.
 	[CODE.Partial]: { kind: KIND.Partial, sentence: (p) => fill(PHRASES.extract, p) },
 	[CODE.Extract]: { kind: KIND.Partial, sentence: (p) => fill(PHRASES.extract, p) },
 	[CODE.Inclusion]: { kind: KIND.Inclusion, sentence: (p) => fill(PHRASES.inclusion, p) },
@@ -37,7 +37,7 @@ const CODES = {
 	[CODE.Confidence]: { kind: null, sentence: (p) => fill(PHRASES.confidence, p) },
 	[CODE.Headline]: { kind: null, sentence: (p) => fill(PHRASES.headline, p) },
 
-	// ── The run's own words (not findings) ──────────────────────────────────
+	// ── The run's own words (not matches) ───────────────────────────────────
 	[CODE.OptionValue]: { kind: null, sentence: (p) => fill(MESSAGES.optionValue, p) },
 	[CODE.OptionInvalid]: { kind: null, sentence: (p) => fill(MESSAGES.optionInvalid, p) },
 	[CODE.UnknownArgument]: { kind: null, sentence: (p) => fill(MESSAGES.unknownArgument, p) },
@@ -59,7 +59,7 @@ const render = (code, params) => {
 
 const kindOfCode = (code) => CODES[code]?.kind ?? null;
 
-// The finding class for a code, with the shared label/colour of that class.
+// The match class for a code, with the shared label/colour of that class.
 const metaOfCode = (code) => kindOf(kindOfCode(code) ?? KIND.Partial);
 
 export { CODES, render, kindOfCode, metaOfCode };

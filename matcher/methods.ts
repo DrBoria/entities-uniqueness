@@ -23,7 +23,7 @@ import {
 	memberNames,
 	overlaps,
 	pairMembers,
-	typeFacts,
+	typeAgreement,
 	typesAgree,
 	universeOf,
 } from "@md-code/entities-uniqueness/matcher/properties";
@@ -119,7 +119,7 @@ export {
 	pairMembers,
 	paramTypesOf,
 	score,
-	typeFacts,
+	typeAgreement,
 	typesAgree,
 	type MemberPair,
 	type MemberView,

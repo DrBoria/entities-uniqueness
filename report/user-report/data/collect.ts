@@ -2,51 +2,41 @@
 
 // Assemble the ONE JSON payload the overview renders.
 //
-// The MODEL states facts only: the two source spans (raw lines), the SEMANTIC
-// member links (which name matches which, per signal), the per-signal scores, the
-// decision and the CLI block. It computes NO diff, NO character range, NO mark —
-// code-diff does all of that in the browser from these facts. The HTML file is
-// self-contained: openable from disk, no server, no network, no sidecar files.
+// The MODEL states details only: the two source spans (read from disk),
+// the SEMANTIC member links (which name matches which, per signal), the per-signal
+// scores, the decision and the CLI block. It computes NO diff, NO character range,
+// NO mark — code-diff does all of that in the browser from these details. The HTML
+// file is self-contained: openable from disk, no server, no network, no sidecar.
+//
+// A declaration's lines are read from the disk the source is on: the stored form
+// carries WHAT an entity is, WHERE it is stays in the source — one truth, one
+// reading.
 
 import * as path from "node:path";
 import * as pkg from "@md-code/entities-uniqueness/package.json";
-import { DEFAULT_WEIGHTS, DEFAULT_THRESHOLDS } from "@md-code/entities-uniqueness/decision-maker";
+import { DEFAULT_THRESHOLDS, DEFAULT_WEIGHTS } from "@md-code/entities-uniqueness/decision-maker";
 import { CATEGORIES, CONFIDENCE, DEFAULTS, THRESHOLD } from "@md-code/entities-uniqueness/config/defaults";
-
-import { describeComp } from "@md-code/entities-uniqueness/report/errorTypes/index";
-import {
-	CATEGORY_LABEL,
-	SIGNALS,
-	ruleLabel,
-} from "@md-code/entities-uniqueness/report/errorTypes/vocabulary/labels";
+import { rowsOf } from "@md-code/entities-uniqueness/report/errorTypes/index";
+import { CATEGORY_LABEL, SIGNALS, ruleLabel } from "@md-code/entities-uniqueness/report/errorTypes/vocabulary/labels";
 import { buildGroups } from "./groups";
 import { buildFolders } from "./folders";
 import { planGroup } from "./group-plan";
-import * as source from "./source";
-import { pairKeyOf } from "@md-code/entities-uniqueness/links/table";
+import { NAV } from "./tabs";
+import { spanLinesOf } from "./source";
+import { pairKeyOf } from "@md-code/entities-uniqueness/report/links/table";
 import { groupConnectionsOf, groupMessageOf } from "@md-code/entities-uniqueness/report/group-message";
 import { PAGE_KIND, TIER, pageKindOf } from "@md-code/entities-uniqueness/constants";
-import { NAV } from "./tabs";
 
-// A page finding is a pair the reader can open side by side: a copy and a
-// fragment of a bigger shape. Everything else the engine measures (a weak
-// similarity, an alias, a filtered pair) is CLI evidence, not a page row.
+// A page row is a pair the reader can open side by side: a copy and a fragment of
+// a bigger shape. Everything else the engine measures (a weak similarity, an
+// alias, a filtered pair) is console evidence, not a page row.
 const DIFFABLE = new Set([PAGE_KIND.Duplicate, PAGE_KIND.Partial]);
 
-// The tier the page prints: the ESLint severity the same finding carries. `error`
-// and `warning` are the only two words the page knows, so an "off" kind cannot
-// reach a row (it was filtered out above, by `pageKindOf`).
-//
-// The page's seriousness is the verdict's OWN tier: the user's thresholds decided
-// it in the build, and the page must not re-derive it from the kind (a duplicate
-// can be a warning, a partial an error).
-const tierOf = (finding) => (finding.tier === TIER.Error ? "error" : "warning");
-
-const abs = (repoRoot, relPath) => (path.isAbsolute(relPath) ? relPath : path.resolve(repoRoot, relPath));
+// The tier the page prints: the ESLint severity the same row carries.
+const tierOf = (row) => (row.tier === TIER.Error ? "error" : "warning");
 
 // EVERY path the page prints is POSIX and relative to the scanned root — the same
-// spelling the Findings table uses. A page opened from disk is not a directory
-// listing: an absolute path leaks the machine that wrote it and scrolls the row.
+// spelling the Findings table uses.
 const relPath = (repoRoot, item): string => {
 	if (!item) return item;
 	const rel = path.isAbsolute(item) ? path.relative(repoRoot, item) : item;
@@ -71,61 +61,61 @@ const groupLabel = (members: readonly string[]): string => {
 	return `${name} (${members.length} members)`;
 };
 
-// A span is the raw lines of the file at the numbers the parser reported. The
-// view aligns them; the model only reads them.
-const spanForPlace = (repoRoot, item) => {
+/** The lines one side occupies, read from the disk the source is on. */
+const spanForPlace = (root, candidates, item) => {
 	if (!item || !item.path) return null;
-	const span = source.spanOf(abs(repoRoot, item.path), item.line, item.endLine ?? item.line);
+	const entity = candidates.get(`${item.path}#${item.name ?? ""}`);
+	const line = item.line ?? entity?.line ?? 1;
+	const endLine = item.endLine ?? entity?.endLine ?? line;
+	const span = spanLinesOf(root, String(item.path ?? entity?.sourceFile ?? ""), line, endLine);
+	if (!span) return null;
 
 	return {
 		name: item.name ?? null,
 		path: item.path,
-		line: item.line ?? span.startLine,
+		line,
 		startLine: span.startLine,
 		endLine: span.endLine,
-		lines: span.lines.map((l) => l.text),
-		missing: span.missing,
+		lines: [...span.lines],
+		missing: false,
 	};
 };
 
-/** The string list a finding carries under one evidence key. */
+/** The string list a row carries under one evidence key. */
 const stringsOf = (value: unknown): readonly string[] =>
 	Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
-const buildPair = ({ finding, repoRoot, candidates, pairFacts }) => {
-	const left = spanForPlace(repoRoot, finding.left);
-	const right = spanForPlace(repoRoot, finding.right);
-	if (!left || !right || left.missing || right.missing) return null;
+const buildPair = ({ row, candidates, pairLanes, root }) => {
+	const left = spanForPlace(root, candidates, row.left);
+	const right = spanForPlace(root, candidates, row.right);
+	if (!left || !right) return null;
 
-	// THE LINKS ARE READ, NEVER RE-RESOLVED: the build already called
-	// `linksBySignal` for this pair, and the page draws that answer — the same one
-	// the markdown report printed .
-	const facts = pairFacts?.get(pairKeyOf(finding.left, finding.right));
-	if (!facts) return null;
-	// THE PAGE'S «CLI OUTPUT» IS THE RULE'S MESSAGE, BYTE FOR BYTE: the sentence
-	// the finding already carries, never a markdown rendering of it.
-	const cli = String(finding.message ?? "");
+	// THE LINKS ARE READ, NEVER RE-RESOLVED: the report phase already called
+	// `linksBySignal` for this pair, and the page draws that answer.
+	const lanes = pairLanes?.get(pairKeyOf(row.left, row.right));
+	if (!lanes) return null;
+	// THE PAGE'S «CLI OUTPUT» IS THE RULE'S MESSAGE, BYTE FOR BYTE.
+	const cli = String(row.message ?? "");
 
 	return {
-		findingId: finding.id,
-		kind: finding.kind,
-		columns: [{ path: finding.left.path }, { path: finding.right?.path }],
+		rowId: row.id,
+		kind: row.kind,
+		columns: [{ path: row.left.path }, { path: row.right?.path }],
 		left,
 		right,
 		// SEMANTIC links per signal: code-diff resolves them into drawn lanes.
-		links: facts.links,
+		links: lanes.links,
 		// The scores behind each tab's legend (no ranges, no rows).
-		analysis: facts.analysis,
-		// The shared imported types the pair was compared WITHOUT: the pair screen
-		// states them under the verdict with one line of words.
-		excluded: stringsOf(finding.evidence?.excluded),
+		analysis: lanes.analysis,
+		// The shared imported types the pair was compared WITHOUT.
+		excluded: stringsOf(row.evidence?.excluded),
 		cli,
 	};
 };
 
-const countBy = (findings, key) => {
+const countBy = (rows, key) => {
 	const map = new Map();
-	for (const finding of findings) map.set(finding[key], (map.get(finding[key]) ?? 0) + 1);
+	for (const row of rows) map.set(row[key], (map.get(row[key]) ?? 0) + 1);
 
 	return [...map.entries()].map(([value, count]) => ({ value, count }));
 };
@@ -137,17 +127,13 @@ const PAGE_KINDS = Object.freeze([
 	{ id: PAGE_KIND.Partial, label: "Partials" },
 ]);
 
-/** The page's label for a finding kind. */
+/** The page's label for a row kind. */
 const pageLabel = (kind: string): string => PAGE_KINDS.find((entry) => entry.id === kind)?.label ?? kind;
 
 /** A number the engine stated, or nothing; the page prints a dash for nothing. */
 const num = (value) => (Number.isFinite(value) ? value : undefined);
 
-/**
- * The engine's own decision, handed to the page WHOLE: the terms the verdict
- * panel prints and, inside every category, the scored rules it was made of. The
- * values are read, never re-derived.
- */
+/** The engine's own decision, handed to the page WHOLE: the terms the verdict panel prints. */
 const engineOf = (decision) => ({
 	similarity: num(decision?.similarity),
 	categories: Array.isArray(decision?.categories)
@@ -156,7 +142,6 @@ const engineOf = (decision) => ({
 				weight: num(category.weight) ?? 0,
 				score: num(category.score) ?? 0,
 				scoreWeightTotal: num(category.scoreWeightTotal) ?? 0,
-				// Every scored observation of the category: WHAT was compared, per rule.
 				items: Array.isArray(category.items) ? category.items : [],
 			}))
 		: [],
@@ -189,52 +174,45 @@ const configOf = (weights, thresholds) => ({
 });
 
 const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, notices = [], generatedAt }: any) => {
-	const findings = comp.findings ?? describeComp(comp);
+	const rows = comp.rows ?? rowsOf(comp);
 	const candidates = new Map((comp.entities ?? []).map((entity) => [`${entity.sourceFile}#${entity.name}`, entity]));
-	// THE LINKS AND THE MODELS ARE THE BUILD'S OWN. `pairFacts` is what the report
-	// phase resolved once with `linksBySignal`; the page neither re-analyzes the
-	// pair nor re-resolves a link, it draws the stored answer.
-	const pairFacts = comp.pairFacts;
+	// THE LINKS AND THE MODELS ARE THE REPORT PHASE'S OWN.
+	const pairLanes = comp.pairLanes;
 
-	// The page's rows: one per pair, in the page's three kinds, each carrying the
-	// severity the CLI printed for the same finding.
-	const pageFindings = [];
-	for (const finding of findings) {
-		const kind = pageKindOf(finding.kind);
+	// The page's rows: one per pair, in the page's three kinds.
+	const pageRows = [];
+	for (const row of rows) {
+		const kind = pageKindOf(row.kind);
 		if (!kind) continue;
-		const { confidence, ...row } = finding;
-		pageFindings.push({
-			...row,
+		const { confidence, ...rest } = row;
+		pageRows.push({
+			...rest,
 			kind,
 			label: pageLabel(kind),
-			tier: tierOf(finding),
-			score: finding.decision?.score ?? confidence ?? null,
+			tier: tierOf(row),
+			score: row.decision?.score ?? confidence ?? null,
 		});
 	}
 
 	const pairs = [];
 	const pairsById = new Map();
-	for (const finding of pageFindings) {
-		if (!DIFFABLE.has(finding.kind)) continue;
-			const pair = buildPair({ finding, repoRoot, candidates, pairFacts });
+	for (const row of pageRows) {
+		if (!DIFFABLE.has(row.kind)) continue;
+		const pair = buildPair({ row, candidates, pairLanes, root: repoRoot });
 		if (!pair) continue;
 		pairs.push(pair);
-		pairsById.set(finding.id, pair.findingId);
+		pairsById.set(row.id, pair.rowId);
 	}
-	const withPair = pageFindings.map((finding) => ({
-		...finding,
-		hasPair: pairsById.has(finding.id),
-		pairId: finding.id,
+	const withPair = pageRows.map((row) => ({
+		...row,
+		hasPair: pairsById.has(row.id),
+		pairId: row.id,
 	}));
 
 	const groups = buildGroups(withPair);
 	const folders = buildFolders(withPair);
 
 	// ── one row per group of duplicates ──────────────────────────────────────────
-	// The CLI's own group list is the source: a group row is a pair row whose right
-	// side is switchable — the canonical entity on the left, the strongest member on
-	// the right, every member offered by the switcher. `pairs` below is the number of
-	// pairs the run kept for the group, so nothing here re-counts the members.
 	const groupsOfDuplicates = (comp.groupsOfDuplicates ?? []).map((group) => {
 		const members = (group.members ?? []).map((member) => relMember(repoRoot, member));
 
@@ -267,8 +245,7 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 		};
 	};
 
-	// The engine's answer per pair, keyed both ways: the panel prints the very
-	// numbers the run decided with, and never re-scores a pair.
+	// The engine's answer per pair, keyed both ways.
 	const entityKey = (entity) => `${entity?.sourceFile ?? entity?.path ?? ""}#${entity?.name ?? ""}`;
 	const engineByPair = new Map();
 	for (const match of comp.matches ?? []) {
@@ -279,37 +256,38 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 		engineByPair.set(`${a}=>${b}`, engine);
 		engineByPair.set(`${b}=>${a}`, engine);
 	}
-	const engineOfFinding = (finding) =>
-		finding.left && finding.right ? engineByPair.get(`${placeId(finding.left)}=>${placeId(finding.right)}`) : undefined;
+	const engineOfRow = (row) => (row.left && row.right ? engineByPair.get(`${placeId(row.left)}=>${placeId(row.right)}`) : undefined);
 
-	const groupFindings = [];
+	const groupRows = [];
 	const foldedIds = new Set();
-	// A member of a group is drawn by the group row: every finding filed at that
+	// A member of a group is drawn by the group row: every row filed at that
 	// declaration is folded, whatever its kind.
 	const foldedMembers = new Set();
 	// The ONE sentence a group prints: the rule and its tabs show the same string.
 	const foldedMessages = new Map();
 	for (const group of groupsOfDuplicates) {
 		if ((group.members ?? []).length < DEFAULTS.groupMinMembers) continue;
-		// EVERY pair between two members is folded, a pair of two non-anchor
-		// members included: the group row is the only row the list shows for it.
 		const plan = planGroup(group, withPair);
 		if (plan === null) continue;
-		const chosen = withPair.find((finding) => finding.id === plan.chosen.pairId);
+		const chosen = withPair.find((row) => row.id === plan.chosen.pairId);
 		if (!chosen) continue;
 
 		const sources = plan.tabs.flatMap((tab) => {
-			const finding = withPair.find((entry) => entry.id === tab.pairId);
-			if (finding === undefined) return [];
-			const facts = pairFacts?.get(pairKeyOf(finding.left, finding.right));
-			if (facts === undefined) return [];
+			const row = withPair.find((entry) => entry.id === tab.pairId);
+			if (row === undefined) return [];
+			const lanes = pairLanes?.get(pairKeyOf(row.left, row.right));
+			if (lanes === undefined) return [];
 
-			return [{ leftPath: String(finding.left?.path ?? ""), rightPath: String(finding.right?.path ?? ""), links: facts.links }];
+			return [{ leftPath: String(row.left?.path ?? ""), rightPath: String(row.right?.path ?? ""), links: lanes.links }];
 		});
 		const message = groupMessageOf({ connections: groupConnectionsOf(sources) });
 		const id = `group:${plan.anchor}`;
-		const pair = pairs.find((entry) => entry.findingId === plan.chosen.pairId) ?? null;
-		groupFindings.push({
+		const pair = pairs.find((entry) => entry.rowId === plan.chosen.pairId) ?? null;
+		const opened = { left: placeOfId(plan.anchor), right: placeOfId(plan.tabs[0]?.member ?? plan.chosen.member) };
+		// THE ROW PRINTS THE DECISION IT OPENS: the verdict panel under it is that
+		// pair's engine answer, so the row's score is that answer's score.
+		const openedScore = engineOfRow(opened)?.score ?? plan.score ?? undefined;
+		groupRows.push({
 			...chosen,
 			id,
 			kind: PAGE_KIND.Group,
@@ -319,18 +297,16 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 			message,
 			// A group is as loud as its loudest pair and as weak as its weakest one.
 			tier: plan.hasError ? TIER.Error : "warning",
-			score: plan.score ?? undefined,
+			score: openedScore,
 			clusterScore: plan.score ?? undefined,
 			left: { ...placeOfId(plan.anchor), side: "a" },
-			// The row opens on its FIRST tab: the CLI message names the members in
-			// that same order, so the row's right side is the first one.
 			right: { ...placeOfId(plan.tabs[0]?.member ?? plan.chosen.member), side: "b" },
 			// Every other member is switchable: its own pair, or the strongest pair
 			// that still joins it to the group when it has no pair to the anchor.
 			members: plan.tabs.map((tab) => ({
 				...placeOfId(tab.member),
 				id: tab.pairId,
-				findingId: tab.pairId,
+				rowId: tab.pairId,
 				direct: tab.direct,
 				score: tab.score ?? undefined,
 			})),
@@ -346,9 +322,8 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 		});
 		if (pair) {
 			// The group row opens the chosen pair's page, but its «CLI Output» block is
-			// the GROUP's message. The group's entry is ADDED beside the pair it opens:
-			// a member tab still needs its own board under its own id.
-			pairs.push({ ...pair, findingId: id, cli: message });
+			// the GROUP's message. The group's entry is ADDED beside the pair it opens.
+			pairs.push({ ...pair, rowId: id, cli: message });
 		}
 		foldedMembers.add(plan.anchor);
 		for (const tab of plan.tabs) foldedMembers.add(tab.member);
@@ -360,24 +335,23 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 
 	// A member of a group keeps its pair page (the switcher links to it) but is
 	// not a row of its own: the group row carries the kind and the switchable side.
-	const members = withPair.map((finding) =>
-		foldedIds.has(finding.id) || foldedMembers.has(placeId(finding.left))
-			? { ...finding, kind: PAGE_KIND.Group, folded: true, message: foldedMessages.get(finding.id) ?? finding.message }
-			: finding,
+	const members = withPair.map((row) =>
+		foldedIds.has(row.id) || foldedMembers.has(placeId(row.left))
+			? { ...row, kind: PAGE_KIND.Group, folded: true, message: foldedMessages.get(row.id) ?? row.message }
+			: row,
 	);
-	const rows = [...members, ...groupFindings].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-	// A folded member is drawn by its group row: it is not a row of the list, so
-	// the counters and the kind chips count exactly the rows a reader can see.
-	const listed = rows.filter((finding) => finding.folded !== true);
+	const allRows = [...members, ...groupRows].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+	// A folded member is drawn by its group row: it is not a row of the list.
+	const listed = allRows.filter((row) => row.folded !== true);
 	const folderCount = (node) => 1 + node.children.reduce((sum, child) => sum + folderCount(child), 0);
-	const roots = new Set(findings.map((f) => (f.left?.path ?? "").split("/")[0]).filter(Boolean));
+	const roots = new Set(rows.map((row) => (row.left?.path ?? "").split("/")[0]).filter(Boolean));
 	const weights = { ...DEFAULT_WEIGHTS, ...(config.weights ?? {}) };
 	const thresholds = { ...DEFAULT_THRESHOLDS, ...(config.thresholds ?? {}) };
 
 	const decisions = {};
-	for (const finding of rows) {
-		const engine = engineOfFinding(finding);
-		if (engine) decisions[finding.id] = engine;
+	for (const row of allRows) {
+		const engine = engineOfRow(row);
+		if (engine) decisions[row.id] = engine;
 	}
 
 	return {
@@ -397,8 +371,7 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 			notices,
 		},
 		stats: {
-			// One per row the page lists: a folded member is drawn by its group
-			// row, and that row is one finding of the list.
+			// One per row the page lists: a folded member is drawn by its group row.
 			findings: listed.length,
 			pairs: pairsById.size,
 			groups: groups.length,
@@ -406,10 +379,10 @@ const collectOverviewData = ({ comp, repoRoot, config = {}, catalogPath = null, 
 		},
 		kinds: PAGE_KINDS.map((kind) => ({
 			...kind,
-			count: listed.filter((finding) => finding.kind === kind.id).length,
+			count: listed.filter((row) => row.kind === kind.id).length,
 		})),
 		signals: SIGNALS.map((s) => ({ key: s.key, label: s.label, short: s.short, color: s.color, what: s.what })),
-		findings: rows,
+		findings: allRows,
 		pairs,
 		groups,
 		folders,

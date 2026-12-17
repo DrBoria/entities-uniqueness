@@ -11,7 +11,7 @@
 // each gets its own parameter/return ribbons — a shared first parameter never
 // stands for the second overload's parameter list.
 
-import { nameScore, nameTokens, score, sigKey, shapesAgree, signatureFacts } from "@md-code/entities-uniqueness/matcher/signature";
+import { nameScore, nameTokens, score, sigKey, shapesAgree, signatureAgreement } from "@md-code/entities-uniqueness/matcher/signature";
 import { pairMembers } from "@md-code/entities-uniqueness/matcher/methods";
 import { alignMembers, byMemberName, memberKey } from "@md-code/entities-uniqueness/report/matchers/members";
 import { ignoredOf } from "@md-code/entities-uniqueness/report/matchers/effective";
@@ -35,8 +35,8 @@ const build = (left, right, opts = {}) => {
 		const ka = sigKey(a);
 		const kb = sigKey(b);
 		// The matcher's OWN per-position verdicts — the report places ribbons for
-		// exactly these facts instead of re-comparing types itself.
-		const facts = signatureFacts(a, b);
+		// exactly these details instead of re-comparing types itself.
+		const agreement = signatureAgreement(a, b);
 		rows.push({
 			name: member.name,
 			key: member.key,
@@ -54,9 +54,9 @@ const build = (left, right, opts = {}) => {
 				returnType: b.returnType ?? "",
 				...(b.line ? { line: b.line } : {}),
 			},
-			// Per-parameter-position agreement + the return verdict, one fact each.
-			paramFacts: facts.params,
-			returnSame: facts.returnType.same,
+			// Per-parameter-position agreement + the return verdict, one detail each.
+			paramRibbons: agreement.params,
+			returnSame: agreement.returnType.same,
 			same: shapesAgree(a, b),
 			sim: member.sim,
 			...(member.renamed === undefined ? {} : { renamed: member.renamed }),

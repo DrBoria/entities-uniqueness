@@ -14,7 +14,7 @@
 
 import * as mobx from "mobx";
 import { SyntaxKind } from "ts-morph";
-import { objectLiteralMembers } from "@md-code/entities-uniqueness/normalizer/index";
+import { objectLiteralMembers } from "@md-code/entities-uniqueness/normalizer/extract";
 import { buildTree } from "@md-code/entities-uniqueness/normalizer/value-tree";
 
 // Store builders: mobx exports whose name is a builder that takes an object
@@ -66,6 +66,8 @@ const normalize = (entities, ctx) => {
 
 	const stores = findStores(sourceFile);
 	if (stores.length === 0) return entities;
+	const valueTreeLimits = ctx.valueTree;
+	if (valueTreeLimits === undefined) return entities;
 
 	const out = entities.filter((e) => e.framework !== "mobx");
 	const seen = new Set();
@@ -80,23 +82,18 @@ const normalize = (entities, ctx) => {
 		seen.add(key);
 
 		out.push({
-			id: `${sourceFile.getFilePath()}#${name}`,
 			name,
 			kind: "object",
-			sourceFile: sourceFile.getFilePath(),
+	
 			line,
 			endLine,
-			exported: false,
 			properties,
 			methods: [],
-			constructors: [],
 			extends: null,
 			implements: [],
-			uses: [],
 			imports: [...ctx.imports],
 			framework: "mobx",
-			complexity: properties.length,
-			valueTree: buildTree(objectLiteral),
+			valueTree: buildTree(objectLiteral, 0, null, 0, valueTreeLimits),
 		});
 	}
 

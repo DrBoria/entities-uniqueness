@@ -1,5 +1,5 @@
 // This report's own vocabulary, in one place: the noun it counts, the three
-// kinds of finding, the status key that paints a kind, how a pair's modes are
+// kinds of match, the status key that paints a kind, how a pair's modes are
 // named and what the compared paragraph says.
 //
 // The sections draw the screens; every word and every tone below belongs to the
@@ -39,7 +39,7 @@ const STATUS_OF: Readonly<Record<string, string>> = {
 	accent: "accent",
 };
 
-/** A finding kind, a severity or a signal key → a key of the report's status map. */
+/** A match kind, a severity or a signal key → a key of the report's status map. */
 export const statusOf = (key: string): string | undefined => STATUS_OF[key] ?? key;
 
 /** The pair screen's modes: one per comparison group the run scored. */
@@ -53,7 +53,7 @@ export const MODES: readonly PairMode[] = SIGNALS.map((signal) => ({
 /** "1 entity" / "3 entities" — the count the report is about. */
 const entities = (count: number): string => `${count} ${count === 1 ? NOUN : `${NOUN}ies`}`;
 
-/** The one counter across the top of the summary: the findings the run produced. */
+/** The one counter across the top of the summary: the rows the run produced. */
 export const statsOf = (data: ReportData): React.ReactNode => (
 	<Stat data-testid="counter-findings" data-value={data.stats.findings} label="Findings" value={data.stats.findings} />
 );

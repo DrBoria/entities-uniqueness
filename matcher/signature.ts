@@ -7,7 +7,7 @@
 // `dateRange` are one name) and the WORDS (a word of the larger name that the
 // other side also uses is a match).
 //
-// The method-signature facts (`sigKey`, `signatureFacts`, `shapesAgree`) live
+// The method-signature details (`sigKey`, `signatureAgreement`, `shapesAgree`) live
 // here too: the report draws one ribbon per parameter position from them.
 
 import { scoreCategory } from "@md-code/utils/evidence/scoring";
@@ -39,7 +39,7 @@ const returnOf = (method: MethodLike): string => {
 const sigKey = (method: MethodLike): string => `(${paramTypesOf(method).join(",")}):${returnOf(method)}`;
 
 /** One method's parameter positions and its return verdict, as the report draws them. */
-const signatureFacts = (a: MethodLike, b: MethodLike) => {
+const signatureAgreement = (a: MethodLike, b: MethodLike) => {
 	const left = paramTypesOf(a);
 	const right = paramTypesOf(b);
 	const params = [];
@@ -62,15 +62,15 @@ const signatureFacts = (a: MethodLike, b: MethodLike) => {
 /** Do two methods agree on arity, every parameter type and the return type? */
 const shapesAgree = (a: MethodLike, b: MethodLike): boolean => {
 	if (paramTypesOf(a).length !== paramTypesOf(b).length) return false;
-	const facts = signatureFacts(a, b);
+	const agreement = signatureAgreement(a, b);
 
-	return facts.params.every((fact) => fact.same) && facts.returnType.same;
+	return agreement.params.every((position) => position.same) && agreement.returnType.same;
 };
 
 /** The words of the larger name — the universe one observation comes from. */
 const wordsOf = (left: string[], right: string[]): string[] => [...new Set(right.length > left.length ? right : left)];
 
-/** The two name facts: the spelling, and one observation per word. */
+/** The two name details: the spelling, and one observation per word. */
 const nameObservations = (a: EntityLike, b: EntityLike): Observation[] => {
 	const one = nameTokens(String(a.name ?? ""));
 	const other = nameTokens(String(b.name ?? ""));
@@ -113,4 +113,4 @@ const nameScore = (a: EntityLike, b: EntityLike, opts?: { scoring?: ScoringConfi
 /** `signature`: the name category, the only thing the category holds. */
 const score = (a: EntityLike, b: EntityLike, opts?: { scoring?: ScoringConfig }): SignalResult => nameScore(a, b, opts);
 
-export { nameObservations, nameScore, nameTokens, score, shapesAgree, sigKey, signatureFacts, spellingOf };
+export { nameObservations, nameScore, nameTokens, score, shapesAgree, sigKey, signatureAgreement, spellingOf };

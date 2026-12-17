@@ -1,10 +1,10 @@
 "use strict";
 
 // Every sentence the report prints about a verdict lives here, as a template
-// with `{placeholders}`. A producer states the FACTS (names, paths, numbers);
-// the wording is chosen here, once, so the terminal report and the HTML page
-// cannot drift apart, and a new sentence is a one-line addition instead of a
-// string buried in a renderer.
+// with `{placeholders}`. A producer states the DETAILS (names, paths, numbers);
+// the wording is chosen here, once, so the console and the HTML page cannot
+// drift apart, and a new sentence is a one-line addition instead of a string
+// buried in a renderer.
 
 const fill = (template, vars) =>
 	String(template).replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (_, key) =>
@@ -16,7 +16,7 @@ const PHRASES = {
 	duplicate: "{left} repeats {right} — score {confidence} that these are the same shape.",
 	extract: "{left} and {right} share a large part of their shape — score {confidence}. A shared type is worth extracting.",
 	// No separate template for a below-threshold pair: below the warn cut a pair
-	// is not a finding at all, and every legacy code renders the partial sentence.
+	// is not a match at all, and every legacy code renders the partial sentence.
 	inclusion: "{child} is contained in {parent} — score {confidence}. The smaller shape can reuse the larger one.",
 	alias: "{left} is an alias of {right} — inheritance, not duplication. The shape is already shared.",
 

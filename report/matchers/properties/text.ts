@@ -1,7 +1,7 @@
 "use strict";
 
 // The PROPERTIES CLI text: the score, then WHAT is shared — every agreed
-// property as `name: type`, comma-separated (the same facts the Properties tab
+// property as `name: type`, comma-separated (the same details the Properties tab
 // paints), then the type conflicts and the one-sided names.
 
 const pct = (n) => `${Math.round(n * 100)}%`;

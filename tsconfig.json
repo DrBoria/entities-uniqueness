@@ -24,17 +24,13 @@
 	"include": [
 		"constants.ts",
 		"config/**/*.ts",
-		"logger/**/*.ts",
-		"rule.ts",
+		"rules/**/*.ts",
 		"decision-maker.ts",
-		"self-catalog.ts",
-		"index/**/*.ts",
 		"index.ts",
 		"matcher/**/*.ts",
 		"normalizer/**/*.ts",
 		"frameworks/**/*.ts",
 		"filter/**/*.ts",
-		"links/**/*.ts",
 		"report/**/*.ts"
 	],
 	"exclude": ["node_modules", "dist", "tests", "reports", "report/user-report/src"]

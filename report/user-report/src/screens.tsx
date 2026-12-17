@@ -32,9 +32,9 @@ export interface ReportScreenProps {
  */
 const excludedOf = (data: ReportData, id: string | undefined): readonly string[] => {
 	if (id === undefined) return [];
-	const row = data.findings.find((finding) => finding.id === id);
+	const row = data.findings.find((entry) => entry.id === id);
 	const pairId = row?.pairId ?? id;
-	const pair = data.pairs.find((entry) => entry.findingId === pairId);
+	const pair = data.pairs.find((entry) => entry.rowId === pairId);
 	const value = pair?.excluded;
 
 	return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];

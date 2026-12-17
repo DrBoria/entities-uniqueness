@@ -4,7 +4,7 @@
 //
 // Each matcher says WHAT was compared; this module concatenates the five lists
 // and hands them to the generic engine. Nothing here scores, ranks or prunes: a
-// pair is compared in full, and `decide()` alone says whether it is a finding.
+// pair is compared in full, and `decide()` alone says whether it is a match.
 //
 // The order is the report's order (properties, methods, signature, values,
 // inheritance) so the engine's decay groups and the printed sentence agree.
@@ -61,6 +61,17 @@ interface Signals {
 	readonly excludedUsage: readonly string[];
 }
 
+/** One pair the filter let through, with everything the matchers said about it. */
+export interface MatchedPair {
+	readonly a: EntityLike;
+	readonly b: EntityLike;
+	readonly signals: Signals;
+}
+
+/** THE MATCH STEP: one decision-grade signal list per kept pair. Nothing here rejects a pair. */
+const matchPairs = (pairs: readonly { readonly a: EntityLike; readonly b: EntityLike }[], context: MatchContext = {}): MatchedPair[] =>
+	pairs.map((pair) => ({ a: pair.a, b: pair.b, signals: matchSignals(pair.a, pair.b, context) }));
+
 /** The production path: every group, unconditionally. */
 const matchSignals = (a: EntityLike, b: EntityLike, context: MatchContext = {}): Signals => {
 	const observations = observationsOf(a, b, context);
@@ -71,4 +82,5 @@ const matchSignals = (a: EntityLike, b: EntityLike, context: MatchContext = {}):
 	return { observations, valuesDiffer, excludedUsage: excludedTypeNames(memberNames(a, context.ignoredMembers), memberNames(b, context.ignoredMembers)) };
 };
 
-export { inCategory, matchSignals, observationsOf };
+export { inCategory, matchPairs, matchSignals, observationsOf };
+export type { Signals };

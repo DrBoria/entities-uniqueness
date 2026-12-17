@@ -1,6 +1,6 @@
 "use strict";
 
-// A finding states WHAT is wrong; a repair states WHAT TO DO. The two are kept
+// A match states WHAT is wrong; a repair states WHAT TO DO. The two are kept
 // apart because the same verdict can be repaired in more than one way (point at
 // the shared type, or extract a new one), and because the HTML page links a
 // repair to the exact place it applies to.

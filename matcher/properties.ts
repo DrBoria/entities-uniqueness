@@ -21,7 +21,7 @@ import { observed } from "@md-code/entities-uniqueness/matcher/types";
 import { typeObservation, typesAgree } from "@md-code/entities-uniqueness/matcher/type-observation";
 import type { EntityLike, MethodLike, PropertyLike, TypeIdentity } from "@md-code/entities-uniqueness/matcher/types";
 import { sameTypeIdentity } from "@md-code/entities-uniqueness/matcher/usage";
-import { GENERIC_TYPES } from "@md-code/entities-uniqueness/normalizer/index";
+import { GENERIC_TYPES } from "@md-code/entities-uniqueness/normalizer/extract";
 
 /** What one entity's members look like once the ignore list is applied. */
 type MemberView = {
@@ -97,7 +97,7 @@ const overlaps = (A: ReadonlySet<string>, B: ReadonlySet<string>) => {
 };
 
 /** Shared names split by type agreement; `generic` counts placeholder types. */
-const typeFacts = (left: MemberView, right: MemberView) => {
+const typeAgreement = (left: MemberView, right: MemberView) => {
 	const same: string[] = [];
 	const differ: string[] = [];
 	let generic = 0;
@@ -178,7 +178,7 @@ const propertyObservations = (
 const shapeScore = (a: EntityLike, b: EntityLike, opts?: { ignoredMembers?: readonly string[]; scoring?: ScoringConfig }): SignalResult => {
 	const left = memberNames(a, opts?.ignoredMembers);
 	const right = memberNames(b, opts?.ignoredMembers);
-	const facts = typeFacts(left, right);
+	const agreement = typeAgreement(left, right);
 	const shared = overlaps(left.properties, right.properties);
 	const result = categoryScoreOf(propertyObservations(a, b, opts?.ignoredMembers), CATEGORY.Properties, opts?.scoring ?? RUBRIC);
 
@@ -187,8 +187,8 @@ const shapeScore = (a: EntityLike, b: EntityLike, opts?: { ignoredMembers?: read
 		evidence: {
 			jaccard: round(shared.jaccard),
 			overlap: round(shared.overlap),
-			typeAgreement: facts.shared === 0 ? 1 : round(facts.same.length / facts.shared),
-			genericShare: facts.shared === 0 ? 0 : round(facts.generic / facts.shared),
+			typeAgreement: agreement.shared === 0 ? 1 : round(agreement.same.length / agreement.shared),
+			genericShare: agreement.shared === 0 ? 0 : round(agreement.generic / agreement.shared),
 			aCount: left.properties.size,
 			bCount: right.properties.size,
 			inter: shared.inter,
@@ -207,7 +207,7 @@ export {
 	pairMembers,
 	propertyObservations,
 	shapeScore,
-	typeFacts,
+	typeAgreement,
 	typesAgree,
 	universeOf,
 	type MemberPair,

@@ -6,16 +6,16 @@
 // declaration (`client: OpenAI` in two classes) USE one type. The shared usage
 // lowers the evidence volume — the name of such a property counts only while the
 // pair is a copy elsewhere — it does not excuse a shape that is declared twice.
-// The identity is captured by the normalizer (`typeIdentity`, same `{file, pos}`
-// shape as `resolvedDeclaration`), so renamed imports and re-exports collapse to
-// the one declaration they name.
+// The identity is captured by the normalizer (`typeIdentity`, the same opaque `id`
+// token shape as `resolvedDeclaration`), so renamed imports and re-exports collapse
+// to the one declaration they name. No declaring path enters the stored form.
 
 import type { MemberView } from "@md-code/entities-uniqueness/matcher/properties";
 import type { TypeIdentity } from "@md-code/entities-uniqueness/matcher/types";
 
 /** The key two identities must share to be one declaration. */
 const identityKeyOf = (identity: TypeIdentity | null | undefined): string | null =>
-	identity === null || identity === undefined ? null : `${identity.file}\u0000${identity.pos}`;
+	identity === null || identity === undefined ? null : identity.id;
 
 /** Do both sides name ONE declaration? A missing identity never agrees. */
 const sameTypeIdentity = (left: TypeIdentity | null | undefined, right: TypeIdentity | null | undefined): boolean => {

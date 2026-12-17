@@ -1,14 +1,14 @@
 /**
- * ── FACT LINKS ─────────────────────────────────────────────────────────────
+ * ── RIBBON LINKS ───────────────────────────────────────────────────────────
  *
- * The bridge between a scored FACT (this name, this type, this degree) and the
- * ribbon the board draws: one link per fact, each anchored on the exact range
- * the fact was scored on. Pure text work — it reads raw source lines, finds the
+ * The bridge between a scored DETAIL (this name, this type, this degree) and the
+ * ribbon the board draws: one link per detail, each anchored on the exact range
+ * the detail was scored on. Pure text work — it reads raw source lines, finds the
  * key it was given and the value after that key's colon, and reports offsets.
- * No DOM, no colour, no knowledge of WHO scored the fact.
+ * No DOM, no colour, no knowledge of WHO scored the detail.
  */
 import { offsetAfterKey } from "@md-code/utils/text";
-import type { Cursor, FactColumns, FactLink, FactLinkEnd, FactRow, FactSide, FactSpec, SourceSpan } from "./types";
+import type { Cursor, RibbonColumns, RibbonLink, RibbonLinkEnd, RibbonRow, RibbonSide, RibbonSpec, SourceSpan } from "./types";
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -38,7 +38,7 @@ const spanLine = (span: SourceSpan | null | undefined, line: number): string | n
 	return typeof text === "string" ? text : null;
 };
 
-const anchorLine = (side: FactSide, span: SourceSpan | null | undefined): number | null => {
+const anchorLine = (side: RibbonSide, span: SourceSpan | null | undefined): number | null => {
 	if (!span || !Array.isArray(span.lines)) return side.line ?? null;
 	if (side.line !== undefined && spanLine(span, side.line) !== null) return side.line;
 	const name = String(side.name ?? "");
@@ -81,9 +81,9 @@ const valueRange = (key: string, value: string, line: string): { from: number; t
 	return trimmed === "" ? null : { from: start, to: start + trimmed.length };
 };
 
-const factRange = (
-	side: FactSide,
-	spec: FactSpec,
+const ribbonRange = (
+	side: RibbonSide,
+	spec: RibbonSpec,
 	rowName: string,
 	span: SourceSpan | null | undefined,
 ): { line: number; from: number; to: number } | null => {
@@ -99,19 +99,19 @@ const factRange = (
 	return range === null ? null : { line, from: range.from, to: range.to };
 };
 
-const captionOf = (spec: FactSpec): string =>
+const captionOf = (spec: RibbonSpec): string =>
 	spec.degree >= 1 ? spec.label : `${spec.label} · ${Math.round(spec.degree * 100)}%`;
 
 const endOf = (
-	side: FactSide | null,
-	spec: FactSpec,
+	side: RibbonSide | null,
+	spec: RibbonSpec,
 	rowName: string,
 	span: SourceSpan | null | undefined,
-): FactLinkEnd | null => {
+): RibbonLinkEnd | null => {
 	if (!side) return null;
 	const anchor = spec.anchor === "type" ? String(side.type ?? "") : String(side.name ?? "");
 	const name = anchor === "" ? String(side.name ?? rowName) : anchor;
-	const range = factRange(side, spec, rowName, span);
+	const range = ribbonRange(side, spec, rowName, span);
 	const line = range === null ? side.line : range.line;
 
 	return {
@@ -123,25 +123,25 @@ const endOf = (
 };
 
 /**
- * One link per FACT of a row, each anchored on the exact range the fact was
+ * One link per DETAIL of a row, each anchored on the exact range the detail was
  * scored on. Name and type are separate links with separate degrees, so a
- * partial duplicate shows WHICH fact is partial — and the fact that agrees
+ * partial duplicate shows WHICH detail is partial — and the detail that agrees
  * fully prints no percent of its own.
  *
  * A one-sided member keeps only the end it owns; the absent side stays null so
  * code-diff draws a stub instead of borrowing the present end's anchor.
  */
-export const factLinks = (
-	row: FactRow,
-	facts: readonly FactSpec[],
+export const ribbonLinks = (
+	row: RibbonRow,
+	specs: readonly RibbonSpec[],
 	spans: { readonly left?: SourceSpan | null; readonly right?: SourceSpan | null } = {},
-	columns: FactColumns = {},
-): FactLink[] => {
+	columns: RibbonColumns = {},
+): RibbonLink[] => {
 	const leftColumn = columns.left ?? "0";
 	const rightColumn = columns.right ?? "1";
-	const links: FactLink[] = [];
+	const links: RibbonLink[] = [];
 
-	for (const spec of facts) {
+	for (const spec of specs) {
 		const left = endOf(row.left, spec, row.name, spans.left);
 		const right = endOf(row.right, spec, row.name, spans.right);
 

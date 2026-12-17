@@ -276,22 +276,17 @@ const normalize = (entities, ctx) => {
 			seen.add(key);
 
 			out.push({
-				id: `${sourceFile.getFilePath()}#${name}`,
 				name,
 				kind: "zod",
-				sourceFile: sourceFile.getFilePath(),
+	
 				line,
 				endLine,
-				exported: /export/.test(stmt.getText()),
 				properties: props,
 				methods: [],
-				constructors: [],
 				extends: null,
 				implements: [],
-				uses: [],
 				imports: [...ctx.imports],
 				framework: "zod",
-				complexity: props.length,
 			});
 		}
 	}

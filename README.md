@@ -201,7 +201,7 @@ messages, and the file, line and score of a row are those of its message.
 | Path                       | What it holds                                                                      |
 | -------------------------- | ----------------------------------------------------------------------------------- |
 | `index.ts`                 | the plugin barrel: `plugin`, `rule`, `rules`                                        |
-| `rule.ts`                  | what this rule hands to the shared shell: the finding ids, how the options resolve, what the index answers for a file (`createRule` builds the ESLint rule: `schema`, `defaultOptions`, `messages`, `create`) |
+| `rules/index.ts`           | what this rule hands to the shared shell: the finding ids, how the options resolve, what the index answers for a file (`createSharedRule` builds the ESLint rule: `schema`, `defaultOptions`, `messages`, `create`) |
 | `config/defaults.ts`       | `OPTIONS`, `DEFAULTS` and `SCHEMA` built from them; the evidence rubric            |
 | `config/paths.ts`          | the path and glob matchers                                                          |
 | `constants.ts`             | the vocabulary: rule id, categories, rules, kinds, codes                            |
