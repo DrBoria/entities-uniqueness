@@ -1,7 +1,8 @@
 "use strict";
 
 // This package's ESLint config: plain flat config, the eslint-plugin-prettier way —
-// global ignores, the public presets, then the md-code plugins from devDependencies.
+// global ignores, the public presets, then this product's own rule through
+// `createSagaRule` (the plugin descriptor is the product's `plugin.ts` export).
 
 const { FlatCompat } = require("@eslint/eslintrc");
 const js = require("@eslint/js");
@@ -10,9 +11,10 @@ const tsParser = require("@typescript-eslint/parser");
 const importPlugin = require("eslint-plugin-import");
 const security = require("eslint-plugin-security");
 
-const entities = require("@md-code/entities-uniqueness").plugin;
-const components = require("@md-code/component-uniqueness").plugin;
-const utils = require("@md-code/utils-uniqueness").plugin;
+const { createSagaRule } = require("@md-code/eslint-plugin/rule/create-saga-rule");
+const { euPlugin } = require("@md-code/entities-uniqueness");
+
+const rule = createSagaRule(euPlugin);
 
 // These presets still ship legacy string configs only; FlatCompat translates them.
 const compat = new FlatCompat({
@@ -158,15 +160,16 @@ module.exports = [
 		},
 	},
 	{
+		files: ["**/*.ts", "**/*.tsx"],
 		plugins: {
-			"md-code-entities": entities,
-			"md-code-components": components,
-			"md-code-utils": utils,
+			"md-code-entities": { rules: { "entities-uniqueness": rule } },
+		},
+		settings: {
+			memory: { budgetMb: 1024, batchSize: 200 },
+			concurrency: { normalizeWorkers: 1, matchWorkers: 1, rescheduleEvery: 20 },
 		},
 		rules: {
 			"md-code-entities/entities-uniqueness": "error",
-			"md-code-components/component-uniqueness": "error",
-			"md-code-utils/utils-uniqueness": "error",
 		},
 	},
 ];

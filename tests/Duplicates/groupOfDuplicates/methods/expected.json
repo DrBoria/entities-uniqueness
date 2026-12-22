@@ -1,0 +1,14 @@
+{
+	"findings": [
+		{
+			"path": "LeafTreeItemNode.ts",
+			"line": 7,
+			"code": "groupOfDuplicates",
+			"severity": "error",
+			"members": [
+				{ "name": "MatchNode", "path": "MatchNode.ts", "line": 19 },
+				{ "name": "WorkspaceFolderNode", "path": "WorkspaceFolderNode.ts", "line": 16 }
+			]
+		}
+	]
+}

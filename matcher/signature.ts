@@ -1,116 +1,133 @@
 "use strict";
 
-// ── SIGNATURE: the entity NAME ─────────────────────────────────────────────
+// packages/entities-uniqueness/matcher/signature.ts — signature category (§5 Ex.3).
 //
-// The `signature` category is the entity name, compared twice: the SPELLING
-// (`1 − lev / max length` on the lower-cased words joined, so `date_range` and
-// `dateRange` are one name) and the WORDS (a word of the larger name that the
-// other side also uses is a match).
+// What the category compares (§5, Example 3, the signature row): the TYPES of
+// the members, the RETURN of the methods, and the NAME. Three observations from
+// the three things the signature of an entity is made of:
 //
-// The method-signature details (`sigKey`, `signatureAgreement`, `shapesAgree`) live
-// here too: the report draws one ribbon per parameter position from them.
+//   signature.name         — the declared name, by its spelling: the words of
+//                             both names lower-cased and joined, then the share
+//                             NOT an edit (`1 − lev / max length`, from
+//                             `@md-code/utils/text`) — so `date_range` and
+//                             `dateRange` are one name. One observation.
+//   signature.memberType   — one observation per member pair (paired by name):
+//                             the member's type written on both sides. Members
+//                             with the SAME type carry the same correlation key
+//                             (`type:<type>`), so the engine's decay group
+//                             counts the repeated agreement once — that is the
+//                             damping of §5 ("4 types, 2× string → damping"):
+//                             the four strings are one habit, not four pieces.
+//   signature.returnType   — one observation per METHOD member pair: the method's
+//                             return type (`ret:<type>` key). Properties have no
+//                             return; the category simply does not ask.
+//
+// §5 Ex.3 Pair A (interface vs class): 4 member types (2× string damped), the
+// return, the name — 6 observations, n/k 6/6, raw 0.9 with the name at 0.40.
+// A pair with neither a name nor a member carries no signature at all:
+// notApplicable.
 
-import { scoreCategory } from "@md-code/utils/evidence/scoring";
-import type { Observation, ScoringConfig } from "@md-code/utils/evidence/scoring";
-import { normalizedLevenshtein } from "@md-code/utils/text/fuzzy";
-import { splitWords } from "@md-code/utils/text";
+import type { Observation } from "@md-code/utils/evidence/scoring";
+import { observed, placeOf } from "@md-code/utils/evidence/scoring";
+import type { OriginSpan } from "@md-code/utils/normalize";
+import { normalizedLevenshtein, splitWords } from "@md-code/utils/text";
 
-import { RUBRIC } from "@md-code/entities-uniqueness/config/defaults";
-import { CATEGORY, EVIDENCE_STATE, RULE } from "@md-code/entities-uniqueness/constants";
-import { observed } from "@md-code/entities-uniqueness/matcher/types";
-import type { EntityLike, MethodLike } from "@md-code/entities-uniqueness/matcher/types";
-import { paramTypesOf, typesAgree } from "@md-code/entities-uniqueness/matcher/methods";
-import type { SignalResult } from "@md-code/entities-uniqueness/matcher/methods";
+const CATEGORY = "signature";
 
-/** The words a name is compared and displayed by. */
-const nameTokens = (name: string): string[] => splitWords(name).map((word) => word.toLowerCase());
+interface Member {
+	readonly kind: string;
+	readonly name: string;
+	readonly optional: boolean;
+	readonly readonly: boolean;
+	readonly type: string;
+	/** The member's own origin (§5.0: the place its type observation carries). */
+	readonly origin?: OriginSpan;
+}
+
+/** The words a name is compared and displayed by, lower-cased: one spelling. */
+const nameTokens = (name: string): readonly string[] =>
+	splitWords(name).map((word) => word.toLowerCase());
 
 /** The spelling a name is compared by: its words, lower-cased and joined. */
 const spellingOf = (name: string): string => nameTokens(name).join("");
 
-/** `undefined` and `void` are the same return. */
-const returnOf = (method: MethodLike): string => {
-	const text = String(method.returnType ?? "").trim();
+const matchSignature = (
+	leftForms: readonly { readonly name?: string; readonly members?: readonly Member[]; readonly origin?: OriginSpan }[],
+	rightForms: readonly { readonly name?: string; readonly members?: readonly Member[]; readonly origin?: OriginSpan }[]
+): readonly Observation[] => {
+	const leftName = leftForms[0]?.name ?? "";
+	const rightName = rightForms[0]?.name ?? "";
+	const leftMembers = leftForms.flatMap((form) => form.members ?? []);
+	const rightMembers = rightForms.flatMap((form) => form.members ?? []);
 
-	return text === "" || text === "undefined" ? "void" : text;
-};
-
-/** The shape key of a method: parameter TYPES (not names) plus return type. */
-const sigKey = (method: MethodLike): string => `(${paramTypesOf(method).join(",")}):${returnOf(method)}`;
-
-/** One method's parameter positions and its return verdict, as the report draws them. */
-const signatureAgreement = (a: MethodLike, b: MethodLike) => {
-	const left = paramTypesOf(a);
-	const right = paramTypesOf(b);
-	const params = [];
-	for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
-		const one = index < left.length ? left[index] : null;
-		const other = index < right.length ? right[index] : null;
-		params.push({
-			index,
-			left: one,
-			right: other,
-			leftPresent: one !== null,
-			rightPresent: other !== null,
-			same: one !== null && other !== null && typesAgree(one, other),
-		});
+	if (spellingOf(leftName) === "" && spellingOf(rightName) === "" && leftMembers.length === 0 && rightMembers.length === 0) {
+		return [observed(CATEGORY, "signature", "notApplicable", 0)];
 	}
 
-	return { params, returnType: { same: returnOf(a) === returnOf(b) } };
-};
-
-/** Do two methods agree on arity, every parameter type and the return type? */
-const shapesAgree = (a: MethodLike, b: MethodLike): boolean => {
-	if (paramTypesOf(a).length !== paramTypesOf(b).length) return false;
-	const agreement = signatureAgreement(a, b);
-
-	return agreement.params.every((position) => position.same) && agreement.returnType.same;
-};
-
-/** The words of the larger name — the universe one observation comes from. */
-const wordsOf = (left: string[], right: string[]): string[] => [...new Set(right.length > left.length ? right : left)];
-
-/** The two name details: the spelling, and one observation per word. */
-const nameObservations = (a: EntityLike, b: EntityLike): Observation[] => {
-	const one = nameTokens(String(a.name ?? ""));
-	const other = nameTokens(String(b.name ?? ""));
-	const left = spellingOf(String(a.name ?? ""));
-	const right = spellingOf(String(b.name ?? ""));
-	if (left === "" && right === "") return [];
 	const out: Observation[] = [];
-	const spelling = left === "" || right === "" ? 0 : normalizedLevenshtein(left, right);
-	const spellingState = spelling === 1 ? EVIDENCE_STATE.Match : spelling > 0 ? EVIDENCE_STATE.Partial : EVIDENCE_STATE.Mismatch;
-	out.push(observed(CATEGORY.Signature, RULE.NameSpelling, spellingState, spelling, "spelling"));
-	for (const word of wordsOf(one, other)) {
-		const paired = one.includes(word) && other.includes(word);
-		out.push(observed(CATEGORY.Signature, RULE.NameToken, paired ? EVIDENCE_STATE.Match : EVIDENCE_STATE.Mismatch, paired ? 1 : 0, word));
+
+	// The name: one observation, the share of the longer spelling that is not an
+	// edit. An empty spelling on one side is no agreement at all. The place of a
+	// name is where the entity declaration was written (§5.0: the place the name
+	// observation carries) — the codec's own origin on the form.
+	const leftSpelling = spellingOf(leftName);
+	const rightSpelling = spellingOf(rightName);
+	if (leftSpelling !== "" && rightSpelling !== "") {
+		const x = normalizedLevenshtein(leftSpelling, rightSpelling);
+		const state = x === 0 ? "mismatch" : "match";
+		const leftNamePlace = placeOf(leftForms[0]?.origin);
+		const rightNamePlace = placeOf(rightForms[0]?.origin);
+		const nameKey = leftName === rightName ? leftName : `${leftName}~${rightName}`;
+		out.push(observed(CATEGORY, "name", state, x, nameKey, {
+			a: leftNamePlace,
+			b: rightNamePlace,
+		}));
 	}
 
-	return out;
+	// The members, paired by name: the type each side writes for the member.
+	const leftByName = new Map(leftMembers.map((member) => [member.name, member]));
+	const seenRight = new Set<string>();
+	for (const right of rightMembers) {
+		if (seenRight.has(right.name)) continue;
+		seenRight.add(right.name);
+
+		const left = leftByName.get(right.name);
+		if (left === undefined) continue;
+
+		const sameType = left.type === right.type;
+		const leftPlace = placeOf(left.origin);
+		const rightPlace = placeOf(right.origin);
+		// A match must carry BOTH sides (§3.2 rule 3); with no place on either
+		// side there is no element to name, so the observation is not written.
+		if (leftPlace === undefined && rightPlace === undefined) continue;
+		out.push(
+			observed(
+				CATEGORY,
+				"memberType",
+				sameType ? "match" : "mismatch",
+				sameType ? 1 : 0,
+				sameType ? left.type : `${left.type}~${right.type}`,
+				{ a: leftPlace, b: rightPlace },
+			),
+		);
+
+		// The return of a method member: the pair, not the property.
+		if (left.kind === "method" || right.kind === "method") {
+			const sameReturn = left.type === right.type;
+			out.push(
+				observed(
+					CATEGORY,
+					"returnType",
+					sameReturn ? "match" : "mismatch",
+					sameReturn ? 1 : 0,
+					sameReturn ? left.type : `${left.type}~${right.type}`,
+					{ a: leftPlace, b: rightPlace },
+				),
+			);
+		}
+	}
+
+	return out.length === 0 ? [observed(CATEGORY, "signature", "notApplicable", 0)] : out;
 };
 
-/** The signature category score plus the name halves, as the report paints them. */
-const nameScore = (a: EntityLike, b: EntityLike, opts?: { scoring?: ScoringConfig }): SignalResult => {
-	const scored = scoreCategory(nameObservations(a, b), CATEGORY.Signature, opts?.scoring ?? RUBRIC);
-	const one = spellingOf(String(a.name ?? ""));
-	const other = spellingOf(String(b.name ?? ""));
-	const aTokens = nameTokens(String(a.name ?? ""));
-	const bTokens = nameTokens(String(b.name ?? ""));
-	const shared = aTokens.filter((word) => bTokens.includes(word)).length;
-
-	return {
-		score: scored.score, n: scored.n,
-		hasEvidence: scored.items.length > 0,
-		evidence: { observations: scored.n,
-			levenshtein: one === "" || other === "" ? 0 : normalizedLevenshtein(one, other),
-			tokens: aTokens.length === 0 && bTokens.length === 0 ? 1 : shared / Math.max(aTokens.length, bTokens.length),
-			aTokens,
-			bTokens,
-		},
-	};
-};
-
-/** `signature`: the name category, the only thing the category holds. */
-const score = (a: EntityLike, b: EntityLike, opts?: { scoring?: ScoringConfig }): SignalResult => nameScore(a, b, opts);
-
-export { nameObservations, nameScore, nameTokens, score, shapesAgree, sigKey, signatureAgreement, spellingOf };
+export { matchSignature };

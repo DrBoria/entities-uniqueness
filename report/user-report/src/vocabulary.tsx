@@ -8,7 +8,6 @@
 // page does not read it.
 
 import { Stat } from "@md-code/components/stat";
-import { PAGE_KIND } from "@md-code/entities-uniqueness/constants";
 import { SIGNALS } from "@md-code/entities-uniqueness/report/errorTypes/vocabulary/labels";
 import type { PairMode, ReportData, ReportMeta } from "@md-code/sections/report";
 import React from "react";
@@ -23,18 +22,17 @@ export const memberWord = (count: number): string => `${count} ${count === 1 ? N
 /** The status key of a vocabulary word the report zone does not name itself. */
 const STATUS_OF: Readonly<Record<string, string>> = {
 	// The comparison groups.
-	properties: "accent",
 	methods: "amber",
 	signature: "violet",
 	values: "teal",
 	inheritance: "gold",
 	// The page's three kinds: a copy, several copies of one shape, a fragment.
-	[PAGE_KIND.Duplicate]: "danger",
-	[PAGE_KIND.Group]: "violet",
-	[PAGE_KIND.Partial]: "teal",
-	// Severities.
+	duplicate: "danger",
+	groupOfDuplicates: "violet",
+	duplicatedPart: "teal",
+	// Severities: the one a finding carries, and "no severity" for a kind that
+	// is not a finding.
 	error: "danger",
-	warning: "warn",
 	off: "grey",
 	accent: "accent",
 };

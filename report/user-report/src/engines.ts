@@ -1,16 +1,11 @@
 // What this report hands the section that the section cannot know: the words it
-// puts under a pair's code, the mode a pair opens on, the signature line of the
-// legend, and the board of a pair whose comparison is a LINK TABLE (this
-// report's pairs name their lanes; they carry no correspondence lines).
+// puts under a pair's code, the mode a pair opens on, and the board of a pair.
+// Entities compare types, so a pair draws the two source columns compared by
+// the pair's own lines.
 
 import { SIGNALS } from "@md-code/entities-uniqueness/report/errorTypes/vocabulary/labels";
-import {
-	buildPairBoard,
-	type PairEngine,
-	type PairNote,
-	type ReportDecision,
-	type ReportPair,
-} from "@md-code/sections/report";
+import { buildPairBoard } from "@md-code/sections/report";
+import type { PairEngine, PairNote, ReportDecision, ReportPair } from "@md-code/sections/report";
 import { percent } from "@md-code/utils/format";
 
 /** What the terminal prints for the two sides of a pair. */
@@ -56,11 +51,11 @@ export const signatureNote = (pair: ReportPair | undefined): PairNote | null => 
 };
 
 /**
- * The pair engine: the two-column board of the signal's own link table.
+ * The pair engine: the two-column board of the pair's own lines.
  *
- * Entities are compared as types, so a pair's middle column is the lane of the
- * table the signal scored — no snapshot tree, no control-flow strip.
+ * Entities are compared as types, so a pair draws its two source columns and
+ * the notes of the run; no snapshot tree, no control-flow strip.
  */
 export const engine: PairEngine = {
-	lanes: buildPairBoard,
+	lanes: (pair, mode, context) => buildPairBoard(pair, mode, context),
 };

@@ -1,0 +1,5 @@
+{
+	"findings": [
+		{ "path": "component-uniqueness/routes.ts", "line": 10, "code": "duplicate", "topSign": "properties" }
+	]
+}

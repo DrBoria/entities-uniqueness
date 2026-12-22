@@ -1,0 +1,15 @@
+{
+	"findings": [
+		{
+			"path": "Table/index.tsx",
+			"line": 14,
+			"code": "groupOfDuplicates",
+			"severity": "error",
+			"members": [
+				{ "name": "TBrandCellProps", "path": "TableCels/BrandCell.tsx", "line": 6 },
+				{ "name": "TNavigationCellProps", "path": "TableCels/NavigationCell.tsx", "line": 5 },
+				{ "name": "TextCellProps", "path": "TableCels/TextCell.tsx", "line": 5 }
+			]
+		}
+	]
+}

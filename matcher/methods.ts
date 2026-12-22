@@ -1,128 +1,89 @@
 "use strict";
 
-// ── METHODS: the behaviour vocabulary ──────────────────────────────────────
+// packages/entities-uniqueness/matcher/methods.ts — methods category only (§5 Ex.3).
 //
-// Methods are paired by exact name, then by the near-miss spelling
-// (`fetchTicket` ↔ `fetchTirket`) with the similarity as the graded `x`. For
-// every paired method the arity, each parameter position and the return type are
-// compared; a position only one side declares is a mismatch, and `undefined` is
-// the same return as `void`.
+// What is compared: all members (properties and methods) from both sides.
+// From tap.ts: EuRecordForm.members = [{ kind: "property"|"method", name, optional, readonly, type }].
 //
-// The member view, the ignore list and the name pairing live in `./properties`;
-// this file re-exports them so a consumer of the behaviour half reads one path.
+// Rules:
+//   member: pair by name; same kind + same type + same optional/readonly flags → match (1.0).
+//           Any difference → mismatch.
+// Unpaired members from either side → mismatch.
+// Every observation carries its element's place (§5.0): a match carries BOTH
+// sides' member lines, a mismatch the ONE side its member is on.
+//
+// §5 Ex.3 Pair A: methods 5/5 match x=1.0. Pair B: 4 fields match.
 
-import type { Observation, ScoringConfig } from "@md-code/utils/evidence/scoring";
+import type { Observation } from "@md-code/utils/evidence/scoring";
+import { observed, placeOf } from "@md-code/utils/evidence/scoring";
+import type { OriginSpan } from "@md-code/utils/normalize";
 
-import { RUBRIC } from "@md-code/entities-uniqueness/config/defaults";
-import { CATEGORY, EVIDENCE_STATE, RULE } from "@md-code/entities-uniqueness/constants";
-import { observed } from "@md-code/entities-uniqueness/matcher/types";
-import type { EntityLike, MethodLike } from "@md-code/entities-uniqueness/matcher/types";
-import {
-	categoryScoreOf,
-	ignoredOf,
-	memberNames,
-	overlaps,
-	pairMembers,
-	typeAgreement,
-	typesAgree,
-	universeOf,
-} from "@md-code/entities-uniqueness/matcher/properties";
-import type { MemberPair, MemberView, SignalResult } from "@md-code/entities-uniqueness/matcher/properties";
+const CATEGORY = "methods";
 
-const paramTypesOf = (method: MethodLike): readonly unknown[] => method.paramTypes ?? method.params ?? [];
+interface Member {
+	readonly kind: string;
+	readonly name: string;
+	readonly optional: boolean;
+	readonly readonly: boolean;
+	readonly type: string;
+	/** The member's own origin (§5.0: the place its observation carries). Absent
+	 * when the codec gave none — such a member names no place and stays out of
+	 * the observation. */
+        readonly origin?: OriginSpan;
+}
 
-/** `undefined` and `void` are the same "nothing returned". */
-const returnTextOf = (method: MethodLike): string => {
-	const text = String(method.returnType ?? "").trim();
+const matchMethods = (
+	leftForms: readonly { readonly members?: readonly Member[] }[],
+	rightForms: readonly { readonly members?: readonly Member[] }[]
+): readonly Observation[] => {
+	const leftMembers = leftForms.flatMap(f => f.members ?? []);
+	const rightMembers = rightForms.flatMap(f => f.members ?? []);
 
-	return text === "" || text === "undefined" ? "void" : text;
-};
-
-/** One method name: exact, a graded near miss, or nothing in common. */
-const nameObservation = (name: string, pair: MemberPair | undefined): Observation => {
-	if (!pair) return observed(CATEGORY.Methods, RULE.MethodName, EVIDENCE_STATE.Mismatch, 0, name);
-	if (pair.exact) return observed(CATEGORY.Methods, RULE.MethodName, EVIDENCE_STATE.Match, 1, name);
-
-	return observed(CATEGORY.Methods, RULE.MethodName, EVIDENCE_STATE.Partial, pair.similarity, name);
-};
-
-/** Parameter positions: a position only one side declares is a mismatch. */
-const paramObservations = (name: string, left: MethodLike, right: MethodLike): Observation[] => {
-	const one = paramTypesOf(left);
-	const other = paramTypesOf(right);
-	const out: Observation[] = [];
-	for (let index = 0; index < Math.max(one.length, other.length); index += 1) {
-		const same = index < one.length && index < other.length && typesAgree(one[index], other[index]);
-		out.push(observed(CATEGORY.Methods, RULE.ParamType, same ? EVIDENCE_STATE.Match : EVIDENCE_STATE.Mismatch, same ? 1 : 0, `${name}#${index}`));
+	if (leftMembers.length === 0 && rightMembers.length === 0) {
+		return [observed(CATEGORY, "member", "notApplicable", 0)];
 	}
 
-	return out;
-};
-
-/** Every behaviour fact of a pair: names, arity, parameter types and returns. */
-const methodObservations = (a: EntityLike, b: EntityLike, ignoredMembers?: readonly string[]): Observation[] => {
-	const left = memberNames(a, ignoredMembers);
-	const right = memberNames(b, ignoredMembers);
-	if (left.methods.size === 0 && right.methods.size === 0) return [];
-	const pairs = pairMembers(left.methods, right.methods);
-	const byLeft = new Map(pairs.map((pair) => [pair.left, pair]));
-	const byRight = new Map(pairs.map((pair) => [pair.right, pair]));
-	const ours = new Map((a.methods ?? []).map((method) => [String(method.name ?? ""), method]));
-	const theirs = new Map((b.methods ?? []).map((method) => [String(method.name ?? ""), method]));
 	const out: Observation[] = [];
-	for (const name of universeOf(left.methods, right.methods)) {
-		const pair = byLeft.get(name) ?? byRight.get(name);
-		out.push(nameObservation(name, pair));
-		if (!pair) continue;
-		const one = ours.get(pair.left);
-		const other = theirs.get(pair.right);
-		if (!one || !other) continue;
-		const sameCount = paramTypesOf(one).length === paramTypesOf(other).length;
-		out.push(
-			observed(CATEGORY.Methods, RULE.ParamCount, sameCount ? EVIDENCE_STATE.Match : EVIDENCE_STATE.Mismatch, sameCount ? 1 : 0, pair.left),
-		);
-		out.push(...paramObservations(pair.left, one, other));
-		const sameReturn = returnTextOf(one) === returnTextOf(other);
-		out.push(
-			observed(CATEGORY.Methods, RULE.ReturnType, sameReturn ? EVIDENCE_STATE.Match : EVIDENCE_STATE.Mismatch, sameReturn ? 1 : 0, pair.left),
-		);
+	const leftByName = new Map(leftMembers.map(m => [m.name, m]));
+	const seenRight = new Set<string>();
+
+	for (const right of rightMembers) {
+		if (seenRight.has(right.name)) continue;
+		seenRight.add(right.name);
+
+		const left = leftByName.get(right.name);
+		if (left === undefined) {
+			// The member is on the right only: the mismatch carries its place.
+			const aloneRightPlace = placeOf(right.origin);
+			if (aloneRightPlace === undefined) continue;
+			out.push(observed(CATEGORY, "member", "mismatch", 0, right.name, { b: aloneRightPlace }));
+			continue;
+		}
+
+		const leftPlace = placeOf(left.origin);
+		const rightPlace = placeOf(right.origin);
+		const same = left.kind === right.kind && left.type === right.type && left.optional === right.optional && left.readonly === right.readonly;
+		// A match carries BOTH sides; a mismatch the side its member is on
+		// (§5.0). Either side's place names the element, so one is enough — but a
+		// match with neither side would be a placeless match the blob refuses (§3.2
+		// rule 3), so such an observation is not written.
+		if (leftPlace === undefined && rightPlace === undefined) continue;
+		out.push(observed(CATEGORY, "member", same ? "match" : "mismatch", same ? 1 : 0, right.name, {
+			a: leftPlace,
+			b: rightPlace,
+		}));
 	}
 
-	return out;
+	for (const left of leftMembers) {
+		if (!seenRight.has(left.name)) {
+			// The member is on the left only: the mismatch carries its place.
+			const leftPlace = placeOf(left.origin);
+			if (leftPlace === undefined) continue;
+			out.push(observed(CATEGORY, "member", "mismatch", 0, left.name, { a: leftPlace }));
+		}
+	}
+
+	return out.length === 0 ? [observed(CATEGORY, "member", "notApplicable", 0)] : out;
 };
 
-/** `methods`: the behaviour category, as the report paints it. */
-const score = (a: EntityLike, b: EntityLike, opts?: { ignoredMembers?: readonly string[]; scoring?: ScoringConfig }): SignalResult => {
-	const left = memberNames(a, opts?.ignoredMembers);
-	const right = memberNames(b, opts?.ignoredMembers);
-	const shared = overlaps(left.methods, right.methods);
-	const nearMiss = pairMembers(left.methods, right.methods).filter((pair) => !pair.exact).length;
-	const result = categoryScoreOf(methodObservations(a, b, opts?.ignoredMembers), CATEGORY.Methods, opts?.scoring ?? RUBRIC);
-
-	return {
-		...result,
-		evidence: {
-			jaccard: Math.round(shared.jaccard * 1000) / 1000,
-			overlap: Math.round(shared.overlap * 1000) / 1000,
-			aCount: left.methods.size,
-			bCount: right.methods.size,
-			...(nearMiss === 0 ? {} : { nearMiss }),
-		},
-	};
-};
-
-export {
-	ignoredOf,
-	memberNames,
-	methodObservations,
-	overlaps,
-	pairMembers,
-	paramTypesOf,
-	score,
-	typeAgreement,
-	typesAgree,
-	type MemberPair,
-	type MemberView,
-	type SignalResult,
-};
-export { propertyObservations, shapeScore } from "@md-code/entities-uniqueness/matcher/properties";
+export { matchMethods };

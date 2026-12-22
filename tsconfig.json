@@ -14,24 +14,24 @@
 		"rootDir": ".",
 		"baseUrl": ".",
 		"paths": {
+			"@md-code/entities-uniqueness/report/page": ["./report/page.tsx"],
 			"@md-code/entities-uniqueness/*": ["./*"],
-			"@md-code/entities-uniqueness/package.json": ["./package-metadata.d.ts"]
+			"@md-code/entities-uniqueness/package.json": ["./package-metadata.d.ts"],
+			"@md-code/components/chip": ["../components/dist/types/atoms/Chip/index.d.ts"],
+			"@md-code/components/mono-text": ["../components/dist/types/atoms/MonoText/index.d.ts"],
+			"@md-code/components/nav-tabs": ["../components/dist/types/molecules/NavTabs/index.d.ts"],
+			"@md-code/components/page-header": ["../components/dist/types/molecules/PageHeader/index.d.ts"],
+			"@md-code/components/row": ["../components/dist/types/atoms/Row/index.d.ts"],
+			"@md-code/components/stack": ["../components/dist/types/atoms/Stack/index.d.ts"],
+			"@md-code/components/stat": ["../components/dist/types/atoms/Stat/index.d.ts"],
+			"@md-code/components/subtle-text": ["../components/dist/types/atoms/SubtleText/index.d.ts"],
+			"@md-code/components/surface": ["../components/dist/types/atoms/Surface/index.d.ts"],
+			"@md-code/styles/themes": ["../styles/dist/types/themes/index.d.ts"]
 		},
 		"skipLibCheck": true,
 		"forceConsistentCasingInFileNames": true,
 		"types": ["node"]
 	},
-	"include": [
-		"constants.ts",
-		"config/**/*.ts",
-		"rules/**/*.ts",
-		"decision-maker.ts",
-		"index.ts",
-		"matcher/**/*.ts",
-		"normalizer/**/*.ts",
-		"frameworks/**/*.ts",
-		"filter/**/*.ts",
-		"report/**/*.ts"
-	],
+	"include": ["plugin.ts", "config/**/*.ts", "normalize/**/*.ts", "index/**/*.ts", "filter/**/*.ts", "matcher/**/*.ts", "decision-maker/**/*.ts", "report/**/*.ts", "report/**/*.tsx"],
 	"exclude": ["node_modules", "dist", "tests", "reports", "report/user-report/src"]
 }

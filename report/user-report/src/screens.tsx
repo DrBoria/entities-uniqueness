@@ -9,13 +9,14 @@ import {
 	VerdictPanel,
 	buildHref,
 	pairDecisionOf,
-	type ReportData,
 } from "@md-code/sections/report";
+import type { ReportData } from "@md-code/sections/report";
 import React from "react";
 
-import { EXCLUDED_USAGE } from "@md-code/entities-uniqueness/constants";
-
 import { CLI_NOTE, defaultMode, engine, signatureNote } from "./engines";
+
+/** The page line printed when a pair was compared without shared declarations. */
+const EXCLUDED_USAGE_PAGE = "Compared without shared usage: ";
 import { MODES, NOUN, comparedNote, memberWord, statsOf, statusOf } from "./vocabulary";
 
 export interface ReportScreenProps {
@@ -34,7 +35,7 @@ const excludedOf = (data: ReportData, id: string | undefined): readonly string[]
 	if (id === undefined) return [];
 	const row = data.findings.find((entry) => entry.id === id);
 	const pairId = row?.pairId ?? id;
-	const pair = data.pairs.find((entry) => entry.rowId === pairId);
+	const pair = data.pairs.find((entry) => entry.findingId === pairId);
 	const value = pair?.excluded;
 
 	return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
@@ -67,7 +68,13 @@ export const ReportScreen = ({ tab, params, data }: ReportScreenProps) => {
 					note={<>of {data.stats.findings} · click a row for the diff and the full decision</>}
 				/>
 			);
-		case "pair":
+		case "pair": {
+			const selectedFinding = data.findings.find((finding) => finding.id === params.id);
+			const selectedPair = data.pairs.find(
+				(pair) => pair.findingId === (selectedFinding?.pairId ?? params.id),
+			);
+			const pairTitle = typeof selectedPair?.title === "string" ? selectedPair.title : undefined;
+
 			return (
 				<Stack as="div">
 					<PairBrowser
@@ -76,6 +83,7 @@ export const ReportScreen = ({ tab, params, data }: ReportScreenProps) => {
 						modes={MODES}
 						statusOf={statusOf}
 						hrefOf={(id) => buildHref("pair", { id })}
+						note={pairTitle}
 						engine={engine}
 						cliNote={CLI_NOTE}
 						defaultMode={defaultMode}
@@ -86,10 +94,11 @@ export const ReportScreen = ({ tab, params, data }: ReportScreenProps) => {
 					/>
 					<VerdictPanel config={data.config} decision={pairDecisionOf(data, params.id)} />
 					{excludedOf(data, params.id).length > 0 && (
-						<Meta>{EXCLUDED_USAGE.Page + excludedOf(data, params.id).join(", ")}</Meta>
+						<Meta>{EXCLUDED_USAGE_PAGE + excludedOf(data, params.id).join(", ")}</Meta>
 					)}
 				</Stack>
 			);
+		}
 		default:
 			return (
 				<Stack as="div">
