@@ -5,6 +5,13 @@ All notable changes to `@md-code/entities-uniqueness` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.6] - 2026-12-22
+
+### Changed
+
+- Analyzer architecture and report updates.
+- `@md-code/components` `^0.0.5`, `@md-code/utils` `^0.0.5`, new `@md-code/eslint-plugin` `^0.0.2` dependency; peer `@md-code/sections` `^0.0.6`.
+
 ## [0.3.5] - 2026-12-06
 
 ### Changed
