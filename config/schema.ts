@@ -93,6 +93,12 @@ export interface EuConfig extends EuPolicy {
 	readonly ignoredMembers: readonly string[];
 	/** Path globs (§5 known duplicates): a pair of files on two DIFFERENT globs is a declared pair and the known-duplicates filter refuses it. */
 	readonly knownDuplicates: readonly string[];
+	/**
+	 * Canonical reference folder(s), root-relative POSIX keys (§2.4 orientation):
+	 * the canonical code a duplicate is measured against. Empty means EU compares
+	 * every selected pair without a canonical reference.
+	 */
+	readonly entitiesFolder: readonly string[];
 	readonly policyVersion: number;
 	readonly scoringVersion: number;
 }
@@ -113,6 +119,7 @@ export const EU_DEFAULT_CONFIG: Omit<EuConfig, keyof EuPolicy> = {
 	filters: [],
 	ignoredMembers: [],
 	knownDuplicates: [],
+	entitiesFolder: [],
 	policyVersion: 1,
 	scoringVersion: SCORING_VERSION,
 };
@@ -135,8 +142,12 @@ export interface EuOptions {
 	readonly policyVersion?: number;
 	readonly minPartSize?: number;
 	readonly containmentThreshold?: number;
-	/** Output path of the atomic HTML report (default `<cacheDir>/report.html`). */
-	readonly reportHtmlPath?: string;
+	/** Canonical reference folder(s); resolved against the lint root. */
+	readonly entitiesFolder?: readonly string[];
+	/** Explicit tsconfig(s) for this consumer: a path, a list of paths, or `null` (the nearest `tsconfig.json` upward is used). */
+	readonly tsconfig?: string | readonly string[] | null;
+	/** Output path of the atomic HTML report (default `<cacheDir>/report.html`); `false` disables the HTML report. */
+	readonly reportHtmlPath?: string | false;
 }
 
 /** One match the matchers produce (§2.3): a matcher returns a match of a pair. */
@@ -200,7 +211,13 @@ export const EU_META: Rule.RuleMetaData = {
 				policyVersion: { type: "number" },
 				minPartSize: { type: "number" },
 				containmentThreshold: { type: "number" },
-				reportHtmlPath: { type: "string" },
+				entitiesFolder: { type: "array", items: { type: "string" } },
+				tsconfig: {
+					anyOf: [{ type: "string" }, { type: "null" }, { type: "array", items: { type: "string" } }],
+				},
+				reportHtmlPath: {
+					anyOf: [{ type: "string" }, { type: "boolean", enum: [false] }],
+				},
 			},
 			additionalProperties: false,
 		},
