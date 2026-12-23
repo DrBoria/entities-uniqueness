@@ -34,7 +34,7 @@ const { createSagaRule } = require("@md-code/eslint-plugin/rule/create-saga-rule
 const { euPlugin } = require("@md-code/entities-uniqueness");
 
 const plugin = createEslintPlugin(
-	{ name: "md-code-entities", version: "0.3.8" },
+	{ name: "md-code-entities", version: "0.4.0" },
 	{ "entities-uniqueness": createSagaRule(euPlugin) },
 );
 

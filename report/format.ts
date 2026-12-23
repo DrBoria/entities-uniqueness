@@ -481,32 +481,68 @@ const sideOf = (rootDir: string, meta: RecordMeta) => {
 	};
 };
 
-/** Reads the observations of one pair: the fresh matches of this run first, then the match cache. */
+/** The blob read for `(first, second)` holds its `a` under the first record it was
+ *  written with; when the rows were keyed the other way round the two sides swap. */
+const swapObservations = (observations: readonly Observation[]): readonly Observation[] =>
+	observations.map((observation) => ({
+		...observation,
+		...(observation.a === undefined ? {} : { a: observation.b }),
+		...(observation.b === undefined ? {} : { b: observation.a }),
+	}));
+
+/** The match of one pair under the CURRENT form hashes of both records (§3.2
+ *  rule 2), from the fresh matches of this run first and the cache second; the
+ *  cached row may be keyed the other way round around the two records, which
+ *  returns the swapped flag. A `null` row on either hash is no match. */
+const readPairMatch = (
+	stream: ReportStream,
+	freshMatches: ReadonlyMap<string, Uint8Array>,
+	first: number,
+	second: number,
+	metaFirst: RecordMeta | null,
+	metaSecond: RecordMeta | null,
+): { readonly observations: readonly Observation[]; readonly swapped: boolean } | null => {
+	const fresh = freshMatches.get(`${first}:${second}`) ?? freshMatches.get(`${second}:${first}`) ?? null;
+	if (fresh !== null) {
+		try {
+			const decoded = decodeMatchBlob(fresh);
+			return decoded === null ? null : { observations: decoded, swapped: false };
+		} catch {
+			return null;
+		}
+	}
+	if (metaFirst === null || metaSecond === null) return null;
+	const direct = stream.readCachedMatches(first, second, metaFirst.formHash, metaSecond.formHash);
+	if (direct !== null) {
+		const decoded = decodeMatchBlob(direct);
+		return decoded === null ? null : { observations: decoded, swapped: false };
+	}
+	const reversed = stream.readCachedMatches(second, first, metaSecond.formHash, metaFirst.formHash);
+	if (reversed === null) return null;
+	const decoded = decodeMatchBlob(reversed);
+
+	return decoded === null ? null : { observations: decoded, swapped: true };
+};
+
+/** Reads the observations of one pair as they belong to ITS two records: a fresh
+ *  match of this run first, then the match cache; the blob is oriented to the
+ *  pair, so `observation.a` always carries the FIRST record's side. */
 const createObservationReader = (
 	stream: ReportStream,
 	freshMatches: ReadonlyMap<string, Uint8Array>,
 ): ((recordA: number, recordB: number) => readonly Observation[] | null) => {
 	const cache = new Map<string, readonly Observation[] | null>();
 	return (recordA, recordB) => {
-		const key = recordA <= recordB ? `${recordA}:${recordB}` : `${recordB}:${recordA}`;
+		const key = `${recordA}:${recordB}`;
 		if (cache.has(key)) return cache.get(key) ?? null;
-		const fresh = freshMatches.get(`${recordA}:${recordB}`) ?? freshMatches.get(`${recordB}:${recordA}`) ?? null;
-		// The cached match is only usable under BOTH records' current form hashes
-		// (§3.2 rule 2): a row kept from an older form of either record is not read.
-		const metaA = stream.recordMeta(recordA);
-		const metaB = stream.recordMeta(recordB);
-		const bytes: Uint8Array | null =
-			fresh ??
-			(metaA !== null && metaB !== null ? stream.readCachedMatches(recordA, recordB, metaA.formHash, metaB.formHash) : null) ??
-			(metaA !== null && metaB !== null ? stream.readCachedMatches(recordB, recordA, metaB.formHash, metaA.formHash) : null);
-		let observations: readonly Observation[] | null = null;
-		if (bytes !== null) {
-			try {
-				observations = decodeMatchBlob(bytes);
-			} catch {
-				observations = null;
-			}
+		const metaFirst = stream.recordMeta(recordA);
+		const metaSecond = stream.recordMeta(recordB);
+		const match = readPairMatch(stream, freshMatches, recordA, recordB, metaFirst, metaSecond);
+		if (match === null) {
+			cache.set(key, null);
+			return null;
 		}
+		const observations = match.swapped ? swapObservations(match.observations) : match.observations;
 		cache.set(key, observations);
 		return observations;
 	};
@@ -621,6 +657,24 @@ const formatEuReport = (
 			observations === null ? null : decideEvidence(euScoringConfigFor(config, observations), observations);
 		decisionCache.set(key, result);
 		return result;
+	};
+
+	// The group id of a finding is the group's OWN document id, not the engine's
+	// numeric class anchor: a class with one group row carries exactly that row's
+	// id, and a class whose members never formed a group row (every one of its
+	// pairs judged on its own) leaves the anchor unresolved and the finding
+	// carries no group link — a link that resolves to nothing is never emitted.
+	const groupIdsByAnchor = new Map<number, string>();
+	for (const finding of findings) {
+		if (finding.kind !== "groupOfDuplicates") continue;
+		const anchorMeta = stream.recordMeta(finding.recordA);
+		if (anchorMeta === null) continue;
+		groupIdsByAnchor.set(finding.recordA, `groupOfDuplicates:${entityIdOf(anchorMeta)}`);
+	}
+	const groupIdOf = (finding: EuFinding): string | undefined => {
+		if (finding.kind === "groupOfDuplicates") return undefined;
+		if (finding.groupId === null) return undefined;
+		return groupIdsByAnchor.get(finding.groupId);
 	};
 
 	const addPair = (
@@ -895,7 +949,7 @@ const formatEuReport = (
 				evidence: evidenceOf(added.decision),
 				hasPair: true,
 				pairId: id,
-				groupId: finding.groupId === null ? undefined : String(finding.groupId),
+				groupId: groupIdOf(finding),
 				category: finding.category,
 			});
 			continue;

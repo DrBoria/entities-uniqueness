@@ -250,7 +250,7 @@ describe("entities-uniqueness report document (D)", () => {
 					a: { line: 0, column: 21 },
 					b: { line: 0, column: 24 },
 				},
-				{ category: "signature", rule: "name", state: "mismatch", x: 0.1, a: PLACE_A },
+				{ category: "signature", rule: "name", state: "mismatch", x: 0.1, correlationKey: "PromoBox~PromoPanel", a: PLACE_A, b: { line: 1, column: 0 } },
 				{
 					category: "signature",
 					rule: "memberType",
@@ -303,11 +303,13 @@ describe("entities-uniqueness report document (D)", () => {
 
 			// Every ribbon carries its WORD: the member observation → `property`,
 			// the name observation → `name` with its share, the memberType
-			// observation → `member type`.
+			// observation → `member type`. Links are sorted by left line, then
+			// right line: memberType (column 28) comes before name (column 24);
+			// members bucket stays first.
 			expect(labels, "the pair carries the name, the member and the type links").toEqual([
 				expect.stringMatching(/^property$/),
-				expect.stringMatching(/^name · \d+%$/),
 				expect.stringMatching(/^member type$/),
+				expect.stringMatching(/^name · \d+%$/),
 			]);
 			for (const label of labels) {
 				expect(label, "no label carries an arrow").not.toContain("↔");

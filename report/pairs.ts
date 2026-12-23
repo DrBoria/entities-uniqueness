@@ -347,7 +347,22 @@ const buildEuPairDetails = (input: EuPairDetailsInput): EuPairDetails => {
 
 	const analysis = buildEuAnalysis(input, paired, leftAncestors, rightAncestors, methodObservationByName);
 
-	return { links, analysis, members: Object.fromEntries(EU_CATEGORIES.map((id) => [id, unique(members[id] ?? [])])) };
+	// The ribbons of ONE pair paint top to bottom, so each category's links are
+	// sorted by where they sit on the left side, then on the right (report-only:
+	// the matcher, the decision-maker and the score never touch this order — it
+	// only straightens the painting, and stays stable for equal places).
+	// connectionIds keep the order the push gave them, so they stay stable.
+	const NO_PLACE = Number.MAX_SAFE_INTEGER;
+	const linkRow = (link: PairLink): number => link.left?.line ?? NO_PLACE;
+	const linkColumn = (link: PairLink): number => link.right?.line ?? NO_PLACE;
+	const orderedLinks: Record<string, PairLink[]> = { ...links };
+	for (const category of EU_CATEGORIES) {
+		const bucket = links[category];
+		if (bucket === undefined) continue;
+		orderedLinks[category] = [...bucket].sort((left, right) => linkRow(left) - linkRow(right) || linkColumn(left) - linkColumn(right));
+	}
+
+	return { links: orderedLinks, analysis, members: Object.fromEntries(EU_CATEGORIES.map((id) => [id, unique(members[id] ?? [])])) };
 };
 
 const categoryScoreOf = (categories: readonly CategoryScore[], id: string): CategoryScore | undefined =>

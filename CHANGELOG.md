@@ -5,6 +5,21 @@ All notable changes to `@md-code/entities-uniqueness` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-23
+
+### Fixed
+
+- Same-named declarations in one file are normalized by occurrence/line, so two
+  `const fetchOptions = …` no longer collapse into the first one and compare a record to
+  its own clone.
+- Foreign/inherited members no longer fabricate the entity's first line as their place;
+  report links are oriented to the pair's record order and sorted by line.
+- Report `groupId` emits only ids that exist in `data.groups` (no dead group links).
+
+### Changed
+
+- Duplicate verdicts are grouped by class in one pass instead of filtering per class.
+
 ## [0.3.8] - 2026-12-22
 
 ### Fixed

@@ -339,8 +339,23 @@ const findingsOf = (stream: SagaStreamContext<EuConfig>, verdicts: readonly EuVe
 		verdict.groupId = cls === undefined ? null : cls.anchor;
 	}
 
+	// `classByRecord` maps every class's members to that class, so one pass over
+	// the duplicate verdicts groups them by class — no per-class rescan of the
+	// verdict list. Membership of a duplicate verdict implies membership of
+	// `recordA` itself, so grouping by `recordA` is exact.
+	const groupVerdictsByClass = new Map<EquivalenceClass, EuVerdict[]>();
+	for (const verdict of duplicateVerdicts) {
+		const cls = classByRecord.get(verdict.recordA);
+		if (cls === undefined) continue;
+		const list = groupVerdictsByClass.get(cls);
+		if (list === undefined) groupVerdictsByClass.set(cls, [verdict]);
+		else list.push(verdict);
+	}
+
 	for (const cls of classes) {
-		const groupVerdicts = duplicateVerdicts.filter((verdict) => cls.members.includes(verdict.recordA));
+		// Verdicts of the class in the verdict order they were collected in;
+		// every member of the class reaches it through `recordA`.
+		const groupVerdicts = groupVerdictsByClass.get(cls) ?? [];
 		if (cls.members.length >= 3) {
 			const first = groupVerdicts[0];
 			findings.push({
